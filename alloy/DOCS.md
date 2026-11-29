@@ -24,6 +24,7 @@ The defaults ship the journal **as journald recorded it**: job `systemd-journal`
 | `multiline_containers` | *(empty)* | Regex of container names (for example `homeassistant\|hassio_supervisor`) whose Python tracebacks are joined into one entry. Docker's journald driver writes every traceback line as its own entry; with this, a line that does not start with a timestamp (or Python's `--- Logging error ---`) is appended to the record before it, for up to 3 s and 128 lines. The joined entry keeps the first line's timestamp and labels, and `level_from_message` reads its level from that first line. Letters, digits and regex characters only. Empty = off |
 | `host_label` | *(empty)* | When set, every line gets a static `host` stream label with this value instead of `hostname` (which is then not set, even if chosen in `stream_labels`). For a Grafana Loki whose other sources already name the machine with `host`. Empty = `hostname` as chosen |
 | `additional_config` | *(empty)* | Raw Grafana Alloy config appended to the generated file, validated before Grafana Alloy starts |
+| `debug_ui` | `false` | Grafana Alloy's unauthenticated debug UI on `0.0.0.0` instead of loopback, for debugging with a mapped host port (see [Debug UI](#debug-ui)) |
 
 **Grafana Cloud:** the stack's *Loki* details page has the push URL and the user ID. Create an access policy token with the `logs:write` scope for the password:
 
@@ -55,7 +56,11 @@ Off by default. When on, the add-on scrapes one OpenMetrics endpoint - by defaul
 
 ## Debug UI
 
-Grafana Alloy's debug UI (component health, pipeline graph) listens on port 12345 inside the add-on but is **not published on the host by default**, because it has no authentication. Its profiling endpoints (`/debug/pprof`) are switched off. To use it temporarily, set a host port for `12345/tcp` in the add-on's Network settings, and clear it again afterwards. The health check does not need the mapping: Docker runs it inside the add-on.
+Grafana Alloy's debug UI (component health, pipeline graph) has no authentication. By default it listens on the add-on's **loopback only**: the health check and `self_metrics` reach it there; Home Assistant Core, the other apps and the host do not. Its profiling endpoints (`/debug/pprof`) and its support bundle (`/-/support`, which would hand out the configuration, Grafana Alloy's log and profiles) are switched off either way.
+
+To use the UI temporarily, turn on `debug_ui` (Grafana Alloy then listens on `0.0.0.0`) and set a host port for `12345/tcp` in the add-on's Network settings. While it is on, every app on the app network can reach the UI too. Clear both again afterwards.
+
+Grafana Alloy does not get the `SUPERVISOR_TOKEN` the Supervisor gives every app: this add-on never calls the Supervisor, so its environment variable is removed before Grafana Alloy starts (`sys.env("SUPERVISOR_TOKEN")` in `additional_config` is empty).
 
 ## Health and restarts
 
@@ -66,7 +71,7 @@ Grafana Alloy's debug UI (component health, pipeline graph) listens on port 1234
 
 ## Expert: raw configuration mode
 
-`raw_config: true` turns the add-on into a plain Grafana Alloy runner: the generated pipeline is not written at all, and **Additional Grafana Alloy configuration becomes the whole configuration** - your own `loki.source.journal`, your own relabelling with whatever label names you prefer, your own outputs. Every other option except `log_level` is ignored, and the generated file says so at its top. (`loki_url` is still a required field of the form; any URL satisfies it in this mode.) The journal is still mounted at `/var/log/journal` (or `/run/log/journal`), and the AppArmor profile is unchanged, so anything the built-in pipeline can read, yours can too.
+`raw_config: true` turns the add-on into a plain Grafana Alloy runner: the generated pipeline is not written at all, and **Additional Grafana Alloy configuration becomes the whole configuration** - your own `loki.source.journal`, your own relabelling with whatever label names you prefer, your own outputs. Every other option except `log_level` and `debug_ui` is ignored, and the generated file says so at its top. (`loki_url` is still a required field of the form; any URL satisfies it in this mode.) The journal is still mounted at `/var/log/journal` (or `/run/log/journal`), and the AppArmor profile is unchanged, so anything the built-in pipeline can read, yours can too.
 
 This exists so that the built-in options can stay few and conventional (`hostname`, `unit`, `level` are what the ecosystem's dashboards expect) while nobody is locked out of doing it differently. The configuration is still validated before start.
 
@@ -82,6 +87,8 @@ loki.source.file "extra" { targets = local.file_match.extra.targets forward_to =
 ```
 
 Note: This is injected as-is into the config file. Syntax errors will prevent Grafana Alloy from starting.
+
+Keep secrets out of it where you can. A password written here is in the generated file, and on a syntax error the parser quotes the lines around it in the add-on log - which this add-on ships to Grafana Loki. Grafana Alloy masks attributes it types as secrets in its UI, but not the source text.
 
 ## Troubleshooting
 

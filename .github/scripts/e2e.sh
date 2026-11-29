@@ -10,7 +10,10 @@
 #   1. the profile parses and loads (apparmor_parser)
 #   2. with DEFAULT options: the container is healthy, a line written to the
 #      runner's journal arrives in Loki under job="systemd-journal" with exactly
-#      the default label set, and no detail field leaked into the labels
+#      the default label set, and no detail field leaked into the labels;
+#      no pprof, no support bundle, the HTTP server on loopback only, and no
+#      SUPERVISOR_TOKEN in Alloy's environment (debug_ui: true in step 3
+#      opens it to the container's address)
 #   3. with OPINIONATED options (custom job, more labels, structured metadata,
 #      level_from_message): the config validates under the profile and the line
 #      arrives under the custom job with the extra labels present
@@ -20,7 +23,8 @@
 #   8. a localhost loki_url, contradictory credentials and an invalid
 #      multiline_containers regex are refused with a reason; a job with
 #      quotes and backslashes ships as that exact label; a password in the
-#      URL is masked in the log
+#      URL is masked in the log, its query string too; a metrics_url with
+#      user:password@ is refused
 #   9. host_label: the line carries a static host label and no hostname
 #  10. strip_ansi: colour codes are gone from the stored line, and the level
 #      token behind one is still found
@@ -97,8 +101,11 @@ run_addon() {
     [ ${#journal_mounts[@]} -gt 0 ] || fail "no journal directory on this runner"
     security+=(--security-opt "apparmor=$CI_PROFILE")
   fi
+  # SUPERVISOR_TOKEN as the Supervisor sets it for every app: step 2 checks
+  # that Grafana Alloy does not inherit it.
   docker run -d --name "$NAME" \
     "${security[@]}" \
+    -e SUPERVISOR_TOKEN=e2e-supervisor-token \
     --add-host=host.docker.internal:host-gateway \
     -v "$DATA:/data" \
     "${journal_mounts[@]}" \
@@ -142,6 +149,16 @@ expect_refusal() {
   [ "$running" = "false" ] || fail "the add-on kept running with options it should refuse: $1"
   local logs; logs=$(docker logs "$NAME" 2>&1)
   case "$logs" in *"$2"*) echo "refused, saying: $(printf '%s\n' "$logs" | grep -F -- "$2" | head -1)" ;; *) fail "refused, but without saying '$2'" ;; esac
+}
+
+# http_from_runner: the HTTP status of Alloy's /-/ready asked from the runner
+# at the container's address (000 = nothing answered), i.e. what Home
+# Assistant Core and the other apps on the app network would see.
+http_from_runner() {
+  local ip
+  ip=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$NAME")
+  [ -n "$ip" ] || fail "no container address"
+  curl -s -m 3 -o /dev/null -w '%{http_code}' "http://$ip:12345/-/ready" || true
 }
 
 # lq <value>: the value inside a double-quoted LogQL or JSON string.
@@ -360,10 +377,33 @@ fi
 pprof=$(docker exec "$NAME" sh -c 'curl -s http://127.0.0.1:12345/debug/pprof/cmdline | tr "\0" " "')
 case "$pprof" in *storage.path*) fail "/debug/pprof is served" ;; esac
 echo "no /debug/pprof"
+# No support bundle: it would hand out the config, the log and profiles.
+sb=$(docker exec "$NAME" curl -s -o /dev/null -w '%{http_code}' 'http://127.0.0.1:12345/-/support?duration=1' || true)
+[ "$sb" = "403" ] || fail "/-/support answered $sb, not 403 (disabled)"
+echo "no /-/support"
+if [ -z "$LOCAL" ]; then
+  # Loopback only by default: nothing answers at the container's address.
+  code=$(http_from_runner)
+  [ "$code" = "000" ] || fail "the HTTP server answers at the container's address ($code) with debug_ui off"
+  echo "HTTP server on loopback only"
+  # Grafana Alloy's own environment carries no SUPERVISOR_TOKEN. Read from
+  # the runner: inside the container the profile denies reading it, rightly.
+  apid=$(docker top "$NAME" -eo pid,args | awk '$2 == "/usr/bin/alloy" && $3 == "run" {print $1; exit}')
+  [ -n "$apid" ] || fail "cannot find the Alloy process"
+  env_out=$(sudo cat "/proc/$apid/environ" | tr '\0' '\n')
+  case "$env_out" in *SUPERVISOR_TOKEN*) fail "Grafana Alloy inherited SUPERVISOR_TOKEN" ;; esac
+  case "$(docker exec "$NAME" printenv SUPERVISOR_TOKEN || true)" in e2e-supervisor-token) : ;; *) fail "the test token never reached the container - the check above proves nothing" ;; esac
+  echo "no SUPERVISOR_TOKEN in Grafana Alloy's environment"
+fi
 
 say "3. Opinionated options: custom job, extra labels, metadata, level_from_message"
-start_addon "{\"loki_url\":\"$LOKI_PUSH\",\"log_level\":\"info\",\"job\":\"e2e-custom\",\"stream_labels\":[\"hostname\",\"unit\",\"level\",\"syslog_identifier\"],\"structured_metadata\":true,\"level_from_message\":true}"
+start_addon "{\"loki_url\":\"$LOKI_PUSH\",\"log_level\":\"info\",\"job\":\"e2e-custom\",\"stream_labels\":[\"hostname\",\"unit\",\"level\",\"syslog_identifier\"],\"structured_metadata\":true,\"level_from_message\":true,\"debug_ui\":true}"
 probe e2e-custom "ci-probe-custom-$RUN_ID-$RANDOM"
+if [ -z "$LOCAL" ]; then
+  code=$(http_from_runner)
+  [ "$code" = "200" ] || fail "debug_ui is on but the container's address answers $code"
+  echo "debug_ui: the HTTP server answers at the container's address"
+fi
 if [ -z "$LOCAL" ]; then
   assert_labels "hostname,job,level,syslog_identifier,unit"
   case "$(our_meta)" in *transport*) : ;; *) fail "structured metadata requested but transport not carried: $STREAM" ;; esac
@@ -534,10 +574,13 @@ expect_refusal "{\"loki_url\":\"http://loki.localhost:3100/loki/api/v1/push\"}" 
 expect_refusal "{\"loki_url\":\"http://[0:0:0:0:0:0:0:1]:3100/loki/api/v1/push\"}" "is the add-on itself"
 # A password in the URL never reaches the log (which is shipped to Loki).
 SECRET="e2e-secret-$RUN_ID-$RANDOM"
-start_addon "{\"loki_url\":\"${LOKI_PUSH/:\/\//://e2e:$SECRET@}\",\"job\":\"e2e-userinfo\"}"
+QSECRET="e2e-qsecret-$RUN_ID-$RANDOM"
+start_addon "{\"loki_url\":\"${LOKI_PUSH/:\/\//://e2e:$SECRET@}?token=$QSECRET\",\"job\":\"e2e-userinfo\"}"
 case "$(docker logs "$NAME" 2>&1)" in *"$SECRET"*) fail "the password in loki_url is in the add-on log" ;; esac
-case "$(docker logs "$NAME" 2>&1)" in *"://***@"*) : ;; *) fail "the URL in the log is not masked" ;; esac
-echo "password in the URL masked in the log"
+case "$(docker logs "$NAME" 2>&1)" in *"$QSECRET"*) fail "the query string of loki_url is in the add-on log" ;; esac
+case "$(docker logs "$NAME" 2>&1)" in *"://***@"*"?***"*) : ;; *) fail "the URL in the log is not masked" ;; esac
+echo "password and query string in the URL masked in the log"
+expect_refusal "{\"loki_url\":\"$LOKI_PUSH\",\"metrics_enabled\":true,\"metrics_url\":\"http://u:p@host.docker.internal:9/metrics\",\"metrics_remote_write_url\":\"http://host.docker.internal:9/api/v1/write\"}" "must not carry user:password@"
 expect_refusal "{\"loki_url\":\"$LOKI_PUSH\",\"loki_username\":\"u\",\"loki_bearer_token\":\"t\"}" "one or the other"
 # Regexes `alloy validate` would pass and Alloy would then fail to build.
 expect_refusal "{\"loki_url\":\"$LOKI_PUSH\",\"multiline_containers\":\"x|y)\"}" "not a valid regex"

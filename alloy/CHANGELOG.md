@@ -16,6 +16,18 @@ goes directly under the marker below, which Renovate needs to find its
 heading.
 
 <!-- renovate:alloy-release -->
+## 1.22.0.4
+
+- Grafana Alloy's HTTP server (debug UI, no authentication) listens on
+  loopback by default, so Home Assistant Core and the other apps no
+  longer reach it. New option `debug_ui`, off by default, binds it to
+  `0.0.0.0` for debugging with a mapped host port.
+- The support bundle (`/-/support`) is off. It handed anyone who asked
+  the configuration, Grafana Alloy's log and CPU/heap profiles.
+- Grafana Alloy no longer inherits the app's `SUPERVISOR_TOKEN`.
+- The add-on log also masks a URL's query string.
+- `metrics_url` with `user:password@` is refused; use `metrics_token`.
+
 ## 1.22.0.3
 
 - Grafana Alloy's profiling endpoints (`/debug/pprof`) are off. The

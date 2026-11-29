@@ -32,9 +32,10 @@ alloy_str() {
     local s="${1//\\/\\\\}"
     printf '%s' "${s//\"/\\\"}"
 }
-# redact <url>: the URL with a user:password@ part masked, for the log. The
-# add-on's log is in the journal, and with this add-on in Loki as well.
-redact() { printf '%s' "$1" | sed -E 's#^([A-Za-z][A-Za-z0-9+.-]*://)[^/@]*@#\1***@#'; }
+# redact <url>: the URL with a user:password@ part and the query string
+# (where an api_key= or token= would be) masked, for the log. The add-on's log
+# is in the journal, and with this add-on in Loki as well.
+redact() { printf '%s' "$1" | sed -E -e 's#^([A-Za-z][A-Za-z0-9+.-]*://)[^/@]*@#\1***@#' -e 's#\?.*#?***#'; }
 # cleartext_creds <url> <auth-kind>: warn when credentials go to an http:// URL.
 cleartext_creds() {
     local userinfo=""
@@ -91,6 +92,10 @@ fi
 METRICS_ENABLED=$(opt '.metrics_enabled // false')
 SELF_METRICS=$(opt '.self_metrics // false')
 ADDITIONAL_CONFIG=$(opt '.additional_config // ""')
+# debug_ui: the alloy service's run script picks the bind address from the
+# same option; said here, in the banner, so the log shows it.
+HTTP_LISTEN="127.0.0.1:12345 (loopback only)"
+[ "$(opt '.debug_ui // false')" = "true" ] && HTTP_LISTEN="0.0.0.0:12345 (debug_ui: reachable from the app network, and from the host if a port is mapped)"
 
 has_label() { case " ${STREAM_LABELS} " in *" $1 "*) return 0 ;; *) return 1 ;; esac; }
 
@@ -158,6 +163,7 @@ if [ "${RAW_CONFIG}" = "true" ]; then
     echo " Grafana Alloy for Home Assistant (${VARIANT}) - RAW CONFIG"
     echo " additional_config is the whole configuration; every other option is ignored."
     echo " Log level: ${LOG_LEVEL}"
+    echo " HTTP server: ${HTTP_LISTEN}"
     echo "-----------------------------------------------------------"
     rm -f /data/metrics.token /data/remote_write.password /data/loki.password /data/loki.token
     cat > "${CONFIG_FILE}" <<EOF
@@ -268,6 +274,7 @@ cleartext_creds "${LOKI_URL}" "${loki_auth_kind}"
 echo " Loki push retried: ${loki_retries_desc}"
 echo " Journal path: ${JOURNAL_PATH}"
 echo " Log level: ${LOG_LEVEL}"
+echo " HTTP server: ${HTTP_LISTEN}"
 echo " job: ${JOB}   stream labels: ${STREAM_LABELS}"
 [ -n "${HOST_LABEL}" ] && echo " host label: ${HOST_LABEL} (replaces hostname)"
 echo " structured metadata: ${STRUCTURED_METADATA}   level from message: ${LEVEL_FROM_MESSAGE}"
@@ -568,6 +575,9 @@ if [ "${METRICS_ENABLED}" = "true" ]; then
     hostport="${rest%%/*}"
     path="/${rest#*/}"; [ "${path}" = "/${rest}" ] && path="/metrics"
     case "${scheme}" in http|https) ;; *) echo "!! metrics_url must start with http:// or https://"; exit 1 ;; esac
+    # The scrape has no basic auth: a user:password@ would only end up in the
+    # target address, in clear in the generated config and the debug UI.
+    case "${hostport}" in *@*) echo "!! metrics_url must not carry user:password@ - put a bearer token in metrics_token instead"; exit 1 ;; esac
     duration metrics_interval "${METRICS_INTERVAL}"
     METRICS_TIMEOUT=$(timeout_for "${METRICS_INTERVAL}")
     HOSTPORT_S=$(alloy_str "${hostport}")

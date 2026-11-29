@@ -11,7 +11,7 @@ name: Alloy
 # every change to the image, the profile or the options needs a new revision
 # (the gate says which), and on a Renovate base image bump the revision bot
 # (.github/workflows/revision.yaml) writes it.
-version: "1.22.0.3"
+version: "1.22.0.4"
 slug: alloy
 description: >-
   Ship the Home Assistant OS systemd journal to Loki with Grafana Alloy.
@@ -27,10 +27,11 @@ init: false
 startup: services
 # The one privilege this add-on needs: the host journal, read-only.
 journald: true
-# Alloy's debug UI is unauthenticated. It is NOT published on the host by
-# default; set a host port in the add-on's Network settings only while
-# debugging. Health is checked by the image's HEALTHCHECK against /-/ready
-# inside the container, so the mapping is not needed for that.
+# Alloy's debug UI is unauthenticated. By default it listens on the
+# container's loopback only (debug_ui: false) and is NOT published on the
+# host; turn debug_ui on and set a host port in the add-on's Network settings
+# only while debugging. Health is checked by the image's HEALTHCHECK against
+# /-/ready inside the container, so neither is needed for that.
 ports:
   12345/tcp: null
 ports_description:
@@ -78,6 +79,7 @@ options:
   metrics_job: ""
   raw_config: false
   additional_config: ""
+  debug_ui: false
 schema:
   loki_url: url
   log_level: "list(debug|info|warn|error)"
@@ -116,7 +118,10 @@ schema:
   metrics_interval: "str?"
   metrics_job: "str?"
   # raw_config: additional_config IS the configuration; every other option
-  # except log_level is ignored. The expert's exit from the generated pipeline.
+  # except log_level and debug_ui is ignored. The expert's exit from the generated pipeline.
   raw_config: bool
   additional_config: "str?"
+  # Bind Grafana Alloy's unauthenticated HTTP server (debug UI) to 0.0.0.0
+  # instead of loopback, so a mapped host port reaches it. Debugging only.
+  debug_ui: bool
 stage: experimental

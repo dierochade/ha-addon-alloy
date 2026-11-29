@@ -1,13 +1,29 @@
 #!/usr/bin/with-contenv bash
 # --disable-reporting: no anonymous usage reports to Grafana from a household.
 # It is also what made Alloy 1.19 read the machine's DMI product UUID.
-# --server.http.enable-pprof=false: the HTTP server has no authentication and
-# listens on the app network (Home Assistant Core and every other app), so no
-# profiling endpoints there. The debug UI and /-/ready stay. 0.0.0.0 and not
-# loopback: a host port mapped for debugging reaches the container's address.
-exec /usr/bin/alloy run \
-    --server.http.listen-addr=0.0.0.0:12345 \
+#
+# The HTTP server has no authentication. By default it listens on loopback
+# only: the HEALTHCHECK and self_metrics reach it there, and Home Assistant
+# Core and the other apps on the app network do not reach it at all.
+# debug_ui: true binds it to 0.0.0.0, which a host port mapped for debugging
+# needs (Docker forwards to the container's address, not its loopback).
+# Either way:
+#   --server.http.enable-pprof=false: no profiling endpoints.
+#   --server.http.disable-support-bundle: no /-/support, which hands anyone
+#     who asks the configuration (non-secret values in clear), Grafana
+#     Alloy's log and CPU/heap profiles - pprof off or not.
+#
+# env -u: the Supervisor gives every app a SUPERVISOR_TOKEN (HASSIO_TOKEN is
+# the old name). This app never calls the Supervisor, so Grafana Alloy does
+# not get it: a compromised Alloy then has no token to use.
+listen=127.0.0.1:12345
+if [ "$(jq -r '.debug_ui // false' /data/options.json)" = "true" ]; then
+    listen=0.0.0.0:12345
+fi
+exec env -u SUPERVISOR_TOKEN -u HASSIO_TOKEN /usr/bin/alloy run \
+    --server.http.listen-addr="${listen}" \
     --server.http.enable-pprof=false \
+    --server.http.disable-support-bundle \
     --storage.path=/data/alloy \
     --disable-reporting \
     /etc/alloy/config.alloy
