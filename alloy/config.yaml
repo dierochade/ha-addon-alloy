@@ -11,7 +11,7 @@ name: Alloy
 # every change to the image, the profile or the options needs a new revision
 # (the gate says which), and on a Renovate base image bump the revision bot
 # (.github/workflows/revision.yaml) writes it.
-version: "1.21.3"
+version: "1.22.0.4"
 slug: alloy
 description: >-
   Ship the Home Assistant OS systemd journal to Loki with Grafana Alloy.
@@ -27,10 +27,11 @@ init: false
 startup: services
 # The one privilege this add-on needs: the host journal, read-only.
 journald: true
-# Alloy's debug UI is unauthenticated. It is NOT published on the host by
-# default; set a host port in the add-on's Network settings only while
-# debugging. Health is checked by the image's HEALTHCHECK against /-/ready
-# inside the container, so the mapping is not needed for that.
+# Alloy's debug UI is unauthenticated. By default it listens on the
+# container's loopback only (debug_ui: false) and is NOT published on the
+# host; turn debug_ui on and set a host port in the add-on's Network settings
+# only while debugging. Health is checked by the image's HEALTHCHECK against
+# /-/ready inside the container, so neither is needed for that.
 ports:
   12345/tcp: null
 ports_description:
@@ -51,6 +52,8 @@ options:
     - level
   structured_metadata: false
   level_from_message: false
+  strip_ansi: false
+  loki_max_retries: 0
   # Every optional key is listed here with an empty value ON PURPOSE: the
   # configuration form shows an optional field only if the key is present in
   # options (frontend: supervisor-app-config.ts, `entry.name in options ||
@@ -62,7 +65,10 @@ options:
   loki_password: ""
   loki_bearer_token: ""
   loki_tenant_id: ""
+  host_label: ""
+  multiline_containers: ""
   metrics_enabled: false
+  self_metrics: false
   metrics_url: ""
   metrics_token: ""
   metrics_remote_write_url: ""
@@ -73,6 +79,7 @@ options:
   metrics_job: ""
   raw_config: false
   additional_config: ""
+  debug_ui: false
 schema:
   loki_url: url
   log_level: "list(debug|info|warn|error)"
@@ -81,15 +88,27 @@ schema:
     - "list(hostname|unit|level|syslog_identifier|container_name|transport|priority)"
   structured_metadata: bool
   level_from_message: bool
+  strip_ansi: bool
+  # A static `host` stream label in place of `hostname`, for a Loki whose other
+  # sources name the machine that way. Empty = hostname as chosen above.
+  host_label: "str?"
+  # A regex of container names (e.g. homeassistant|hassio_supervisor) whose
+  # Python tracebacks are joined into one entry. Empty = off.
+  multiline_containers: "str?"
   # Loki authentication: basic auth OR a bearer token (the generator refuses
   # both), and the X-Scope-OrgID tenant for a multi-tenant Loki.
   loki_username: "str?"
   loki_password: "password?"
   loki_bearer_token: "password?"
   loki_tenant_id: "str?"
+  # How often a failed push is retried before its batch is dropped; 0 = until
+  # it succeeds (the journal is the buffer). Alloy's own default is 10.
+  loki_max_retries: "int(0,)"
   # Optional metrics scrape (Home Assistant's /api/prometheus by default),
   # remote-written to a Prometheus. Nothing is read unless metrics_enabled.
   metrics_enabled: bool
+  # Alloy's own metrics (job "alloy") through the same remote write.
+  self_metrics: bool
   metrics_url: "str?"
   metrics_token: "password?"
   metrics_remote_write_url: "str?"
@@ -99,7 +118,10 @@ schema:
   metrics_interval: "str?"
   metrics_job: "str?"
   # raw_config: additional_config IS the configuration; every other option
-  # except log_level is ignored. The expert's exit from the generated pipeline.
+  # except log_level and debug_ui is ignored. The expert's exit from the generated pipeline.
   raw_config: bool
   additional_config: "str?"
+  # Bind Grafana Alloy's unauthenticated HTTP server (debug UI) to 0.0.0.0
+  # instead of loopback, so a mapped host port reaches it. Debugging only.
+  debug_ui: bool
 stage: experimental

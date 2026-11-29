@@ -39,7 +39,7 @@ Stream labels by default: `job` (`systemd-journal`), `hostname`, `unit` and `lev
 
 ## Debug UI
 
-Grafana Alloy's unauthenticated debug UI is not published on the host by default. Map `12345/tcp` in the add-on's Network settings only while debugging.
+Grafana Alloy's unauthenticated debug UI listens on loopback only by default. Turn on `debug_ui` and map `12345/tcp` in the add-on's Network settings only while debugging.
 
 ## What this fork changes
 
