@@ -16,6 +16,18 @@ goes directly under the marker below, which Renovate needs to find its
 heading.
 
 <!-- renovate:alloy-release -->
+## 1.22.0.5
+
+- First release from the fork `dierochade/ha-addon-alloy`, which now
+  publishes its own images (`ghcr.io/dierochade/ha-addon-alloy`).
+  Upstream `sporqist/ha-addon-alloy` has merged nothing since 1.21.3;
+  this release carries everything from 1.21.3.1 to 1.22.0.4 below.
+- AppArmor: the HEALTHCHECK's `curl` may read `/etc/ssl/openssl.cnf`.
+  Home Assistant OS's AppArmor 3.1.7 denied it every 30 seconds; the CI
+  runner's AppArmor 4 allows it through its base abstraction, so the gate
+  could not see it. CI now compiles the profile against the 3.1.7
+  abstractions. Log shipping was not affected (upstream PR #38).
+
 ## 1.22.0.4
 
 - Grafana Alloy's HTTP server (debug UI, no authentication) listens on

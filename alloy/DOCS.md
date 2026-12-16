@@ -113,9 +113,9 @@ What CI cannot reproduce is your host. So pair auto-update with an alert on the 
 
 ## Support
 
-Report issues at: https://github.com/sporqist/ha-addon-alloy/issues
+Report issues at: https://github.com/dierochade/ha-addon-alloy/issues
 
-This is a fork of [ecohash-co/ha-addon-alloy](https://github.com/ecohash-co/ha-addon-alloy) (MIT) with AppArmor enabled, pre-built CI images, checksum-verified downloads and automated dependency tracking. See `CHANGELOG.md`.
+This is a fork of [sporqist/ha-addon-alloy](https://github.com/sporqist/ha-addon-alloy), itself a fork of [ecohash-co/ha-addon-alloy](https://github.com/ecohash-co/ha-addon-alloy) (MIT): AppArmor enabled, pre-built CI images, checksum-verified downloads, automated dependency tracking, and this fork's reliability and hardening changes. See `CHANGELOG.md`.
 
 ---
 

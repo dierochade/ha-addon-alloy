@@ -17,7 +17,7 @@ Not collected, on purpose:
 
 ## Configuration
 
-All of the base add-on's options, with the same defaults ([its documentation](https://github.com/sporqist/ha-addon-alloy/blob/main/alloy/DOCS.md)), plus:
+All of the base add-on's options, with the same defaults ([its documentation](https://github.com/dierochade/ha-addon-alloy/blob/main/alloy/DOCS.md)), plus:
 
 | Option | Default | What it does |
 |---|---|---|
@@ -41,7 +41,7 @@ Enforced, like the base, with a profile widened only by what the enabled collect
 
 ## Support
 
-Report issues at: https://github.com/sporqist/ha-addon-alloy/issues
+Report issues at: https://github.com/dierochade/ha-addon-alloy/issues
 
 ---
 

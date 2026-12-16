@@ -10,9 +10,7 @@
   ],
   "dependencyDashboard": true,
   "platformAutomerge": false,
-  "gitIgnoredAuthors": [
-    "346504218+sporqist-alloy-release[bot]@users.noreply.github.com"
-  ],
+  "gitIgnoredAuthors": [],
   "automergeType": "pr",
   "customManagers": [
     {
@@ -51,7 +49,7 @@
       "matchStrings": [
         "\nversion: \"(?<currentValue>[^\"]+)\"\n"
       ],
-      "depNameTemplate": "ghcr.io/sporqist/ha-addon-alloy",
+      "depNameTemplate": "ghcr.io/dierochade/ha-addon-alloy",
       "datasourceTemplate": "docker",
       "versioningTemplate": "loose"
     },
@@ -80,7 +78,7 @@
         "<!-- renovate:base-image -->\n## (?<currentValue>[^\n]+)\n"
       ],
       "autoReplaceStringTemplate": "<!-- renovate:base-image -->\n## {{{newValue}}}\n\nBuilt on the Alloy add-on {{{newValue}}}; nothing host-specific changed.\nSee `../alloy/CHANGELOG.md` for what that release carries.\n\n## {{{currentValue}}}\n",
-      "depNameTemplate": "ghcr.io/sporqist/ha-addon-alloy",
+      "depNameTemplate": "ghcr.io/dierochade/ha-addon-alloy",
       "datasourceTemplate": "docker",
       "versioningTemplate": "loose"
     },
@@ -164,7 +162,7 @@
     {
       "description": "The host variant is built FROM the published base: tag+digest in its Dockerfile and the version in its config.yaml move together, gated and automerged like content. No release-age hold - it is our own image, already gated once. Loose versioning for the 4-part base tag.",
       "matchPackageNames": [
-        "ghcr.io/sporqist/ha-addon-alloy"
+        "ghcr.io/dierochade/ha-addon-alloy"
       ],
       "groupName": "base image for alloy-host",
       "versioning": "loose",
@@ -174,7 +172,7 @@
     {
       "description": "Our own published tags never change (build-app skips a tag that exists), so a digest-only update of one is an anomaly, not an update. It is also what the 1.20.1 tag produced before tags were immutable: republished under the same version, Renovate tried to pin alloy-host to the new digest and errored.",
       "matchPackageNames": [
-        "ghcr.io/sporqist/ha-addon-alloy"
+        "ghcr.io/dierochade/ha-addon-alloy"
       ],
       "matchUpdateTypes": [
         "digest"

@@ -10,7 +10,7 @@
 # Usage: tag-published.sh ghcr.io/<owner>/<name> <tag>
 set -uo pipefail
 
-image="${1:?image, e.g. ghcr.io/sporqist/ha-addon-alloy}"
+image="${1:?image, e.g. ghcr.io/dierochade/ha-addon-alloy}"
 tag="${2:?tag}"
 registry="${image%%/*}"
 repo="${image#*/}"

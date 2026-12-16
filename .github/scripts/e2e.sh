@@ -358,7 +358,7 @@ if [ "$SLUG" != "alloy" ]; then
   # a further component for a host-only revision. Renovate writes the plain
   # base tag into both files in one PR; this catches a hand edit that moves
   # one without the other.
-  pinned=$(sed -n 's/^ARG BASE_IMAGE=ghcr.io\/sporqist\/ha-addon-alloy:\([0-9.]*\)@.*/\1/p' "$APP/Dockerfile")
+  pinned=$(sed -n 's/^ARG BASE_IMAGE=ghcr.io\/[^/]*\/ha-addon-alloy:\([0-9.]*\)@.*/\1/p' "$APP/Dockerfile")
   own=$(sed -n 's/^version: "\(.*\)"$/\1/p' "$APP/config.yaml")
   echo "$APP version tracks base tag: pinned=$pinned own=$own"
   [ -n "$pinned" ] || fail "no base image tag pinned in $APP/Dockerfile"
