@@ -10,7 +10,9 @@
   ],
   "dependencyDashboard": true,
   "platformAutomerge": false,
-  "gitIgnoredAuthors": [],
+  "gitIgnoredAuthors": [
+    "370459201+dierochade-alloy-release[bot]@users.noreply.github.com"
+  ],
   "automergeType": "pr",
   "customManagers": [
     {
