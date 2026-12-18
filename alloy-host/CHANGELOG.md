@@ -12,6 +12,11 @@ The top section is written by Renovate when it moves this add-on onto a new
 base image.
 
 <!-- renovate:base-image -->
+## 1.23.0.1
+
+Built on the Alloy add-on 1.23.0.1; nothing host-specific changed.
+See `../alloy/CHANGELOG.md` for what that release carries.
+
 ## 1.23.0
 
 Built on the Alloy add-on 1.23.0; nothing host-specific changed.
