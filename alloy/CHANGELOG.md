@@ -16,6 +16,11 @@ goes directly under the marker below, which Renovate needs to find its
 heading.
 
 <!-- renovate:alloy-release -->
+## 1.23.0
+
+Grafana Alloy 1.23.0; the add-on itself is unchanged.
+Upstream release notes: https://github.com/grafana/alloy/releases/tag/v1.23.0
+
 ## 1.22.0.5
 
 - First release from the fork `dierochade/ha-addon-alloy`, which now
