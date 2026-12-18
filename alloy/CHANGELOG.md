@@ -16,6 +16,16 @@ goes directly under the marker below, which Renovate needs to find its
 heading.
 
 <!-- renovate:alloy-release -->
+## 1.23.0.1
+
+- Base image `ghcr.io/home-assistant/base-debian` trixie-2026.11.1, with
+  s6-overlay 3.2.3.2. Grafana Alloy 1.23.0 is unchanged.
+- The add-on's service bundle moved from `/etc/s6-overlay/s6-rc.d/user` to
+  `/etc/s6-overlay/user-bundles.d/user`, where s6-overlay 3.2.3.2 expects it.
+  In the old place s6-overlay rewrites the bundle under `/etc` at every
+  start, which the AppArmor profile (read-only there) denies, and the add-on
+  never comes up.
+
 ## 1.23.0
 
 Grafana Alloy 1.23.0; the add-on itself is unchanged.
