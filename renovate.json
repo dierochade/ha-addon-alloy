@@ -8,7 +8,9 @@
   "labels": [
     "dependencies"
   ],
-  "dependencyDashboard": true,
+  "dependencyDashboard": {
+    "enabled": true
+  },
   "platformAutomerge": true,
   "gitIgnoredAuthors": [
     "370459201+dierochade-alloy-release[bot]@users.noreply.github.com"
