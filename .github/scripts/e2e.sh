@@ -274,7 +274,7 @@ our_meta() {
 # /metrics endpoint that answers only to one exact bearer token. Both are
 # reachable from the container as host.docker.internal.
 # renovate: datasource=docker depName=prom/prometheus
-PROM_TAG="v3.9.1"
+PROM_TAG="v3.17.0"
 PROM_PORT=9090
 STUB_PORT=9111
 STUB_TOKEN="e2e-token-$RUN_ID-$RANDOM"
