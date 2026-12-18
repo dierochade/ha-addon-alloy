@@ -1,6 +1,6 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "description": "Track what this add-on bundles: Grafana Alloy, the Home Assistant base image, the GitHub Actions and the Loki used in CI. CONTENT (Alloy, base image digest, CI Loki) automerges once the e2e gate is green - the gate genuinely vets those. The ACTIONS that build and publish are pinned by commit SHA and their bumps stay manual PRs: a compromised action can push a poisoned image under a good tag, and no e2e catches that. A merge publishes an image; Home Assistant installs it through the add-on's auto-update.",
+  "description": "Track what this add-on bundles: Grafana Alloy, the Home Assistant base image, the GitHub Actions and the Loki used in CI. CONTENT (Alloy, base image digest, CI Loki) automerges once the e2e gate is green - the gate genuinely vets those. The ACTIONS that build and publish are pinned by commit SHA and their bumps stay manual PRs: a compromised action can push a poisoned image under a good tag, and no e2e catches that. A merge publishes an image; Home Assistant installs it through the add-on's auto-update. AUTOMERGE runs on GitHub's native auto-merge (platformAutomerge, needs 'Allow auto-merge' in the repository settings): GitHub merges the moment the required 'CI OK' check of the main ruleset is green, instead of waiting for Renovate's next scheduled run after a rebase. Without that required check this would merge before CI finishes; without the setting Renovate falls back to merging in its own runs.",
   "extends": [
     "config:recommended",
     "helpers:pinGitHubActionDigests"
@@ -9,7 +9,7 @@
     "dependencies"
   ],
   "dependencyDashboard": true,
-  "platformAutomerge": false,
+  "platformAutomerge": true,
   "gitIgnoredAuthors": [
     "370459201+dierochade-alloy-release[bot]@users.noreply.github.com"
   ],
@@ -118,7 +118,7 @@
       ]
     },
     {
-      "description": "Base image tags look like trixie-2026.08.0: track the date part within the trixie line; automerges after the e2e gate rebuilds on it. The bump moves no version by itself; the revision bot (revision.yaml) adds the next add-on revision to the branch, which is what lets it publish and reach hosts.",
+      "description": "Base image tags look like trixie-2026.08.0: track the date part within the trixie line; automerges after the e2e gate rebuilds on it. The bump moves no version by itself; the revision bot (revision.yaml) adds the next add-on revision to the branch, which is what lets it publish and reach hosts. GHCR serves no release timestamps, so under Renovate's default minimumReleaseAgeBehaviour (timestamp-required) the 3-day hold never passes and every bump stays pending for good; timestamp-optional raises them, and the hold applies by itself once Renovate reads GHCR timestamps (renovatebot/renovate#39064).",
       "matchDatasources": [
         "docker"
       ],
@@ -128,6 +128,7 @@
       "versioning": "regex:^trixie-(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)$",
       "automerge": true,
       "minimumReleaseAge": "3 days",
+      "minimumReleaseAgeBehaviour": "timestamp-optional",
       "pinDigests": true
     },
     {
