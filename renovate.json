@@ -152,6 +152,16 @@
       "automerge": true
     },
     {
+      "description": "The CI Prometheus (PROM_TAG in e2e.sh, the metrics target of the e2e gate) is content the gate exercises too: automerge. Tag only, no digest: the annotation manager reads a tag, so there is nothing to pin into.",
+      "matchDatasources": [
+        "docker"
+      ],
+      "matchPackageNames": [
+        "prom/prometheus"
+      ],
+      "automerge": true
+    },
+    {
       "description": "Actions (uses: lines, github-tags datasource) never automerge; Renovate proposes SHA bumps for a human to read. Docker images referenced in workflows are content and keep their own rules.",
       "matchManagers": [
         "github-actions"
