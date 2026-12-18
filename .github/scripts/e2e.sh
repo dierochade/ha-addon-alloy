@@ -62,6 +62,11 @@ PROFILE_SRC="$APP/apparmor.txt"
 CI_PROFILE="ci_$SLUG"
 NAME="alloy-e2e"
 RUN_ID="${GITHUB_RUN_ID:-local}"
+# marker <prefix>: a probe marker that no other marker contains. Loki's |= is
+# a substring match, so markers need a fixed width (none a prefix of another)
+# and real entropy: two "lvl-<run>-$RANDOM" markers overlapped on 2026-12-18
+# and the level check read the wrong line.
+marker() { printf '%s-%s-%s' "$1" "$RUN_ID" "$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')"; }
 
 say() { printf '\n== %s\n' "$*"; }
 aa_events() {
@@ -223,7 +228,7 @@ wait_line() {
 # CI only: needs the host journal and python3-systemd.
 probe_level() {
   local want="$1" msg="$2"; shift 2
-  local text="lvl-$RUN_ID-$RANDOM"
+  local text; text=$(marker lvl)
   # Message and fields go through a file, never argv: sudo logs its command
   # line to the journal, and that line would carry the probe text too.
   { printf '%s %s\n' "$msg" "$text"; for kv in "$@"; do printf '%s\n' "$kv"; done; } > /tmp/ci-level.txt
@@ -378,7 +383,7 @@ python3 .github/scripts/changelog-check.py "$APP" \
 
 say "2. Default options: faithful and minimal"
 start_addon "{\"loki_url\":\"$LOKI_PUSH\",\"log_level\":\"info\"}"
-probe systemd-journal "ci-probe-default-$RUN_ID-$RANDOM"
+probe systemd-journal "$(marker ci-probe-default)"
 if [ -z "$LOCAL" ]; then
   # Exactly the documented default set, nothing leaked in as a label.
   assert_labels "hostname,job,level,unit"
@@ -412,7 +417,7 @@ fi
 
 say "3. Opinionated options: custom job, extra labels, metadata, level_from_message"
 start_addon "{\"loki_url\":\"$LOKI_PUSH\",\"log_level\":\"info\",\"job\":\"e2e-custom\",\"stream_labels\":[\"hostname\",\"unit\",\"level\",\"syslog_identifier\"],\"structured_metadata\":true,\"level_from_message\":true,\"debug_ui\":true}"
-probe e2e-custom "ci-probe-custom-$RUN_ID-$RANDOM"
+probe e2e-custom "$(marker ci-probe-custom)"
 if [ -z "$LOCAL" ]; then
   code=$(http_from_runner)
   [ "$code" = "200" ] || fail "debug_ui is on but the container's address answers $code"
@@ -496,7 +501,7 @@ if [ -z "$LOCAL" ]; then
   logs=$(docker logs "$NAME" 2>&1)
   case "$logs" in *"RAW CONFIG"*) : ;; *) fail "raw_config did not take (no RAW CONFIG banner)" ;; esac
   [ "$(docker exec "$NAME" grep -c 'loki.process "journal"' /etc/alloy/config.alloy)" = "0" ] || fail "the generated pipeline leaked into raw_config mode"
-  probe e2e-raw "ci-probe-raw-$RUN_ID-$RANDOM"
+  probe e2e-raw "$(marker ci-probe-raw)"
   assert_labels "job,unit_name"
   echo "raw pipeline shipped under its own job with its own label names"
 else
@@ -569,13 +574,13 @@ if [ -z "$LOCAL" ]; then
   [ "$(docker exec "$NAME" stat -c '%a' /data/loki.password)" = "600" ] || fail "password file is not 0600"
   docker exec "$NAME" grep -qF "$LOKI_PASS" /etc/alloy/config.alloy && fail "the password is in the generated config"
   case "$(docker logs "$NAME" 2>&1)" in *"cross the network unencrypted"*) : ;; *) fail "no warning for basic auth over http://" ;; esac
-  probe e2e-basic "ci-probe-basic-$RUN_ID-$RANDOM"
+  probe e2e-basic "$(marker ci-probe-basic)"
   grep -q 'forwarded 0' /tmp/proxy.log || { cat /tmp/proxy.log; fail "the line arrived, but not through basic auth"; }
   echo "basic auth + tenant: accepted by the proxy, line in Loki"
 
   start_addon "$(python3 -c 'import json,sys; print(json.dumps({"loki_url":sys.argv[1],"job":"e2e-bearer","loki_bearer_token":sys.argv[2],"loki_tenant_id":sys.argv[3]}))' "$PROXY_PUSH" "$LOKI_TOKEN" "$LOKI_TENANT")"
   docker exec "$NAME" test -e /data/loki.password && fail "the unused password file was left behind"
-  probe e2e-bearer "ci-probe-bearer-$RUN_ID-$RANDOM"
+  probe e2e-bearer "$(marker ci-probe-bearer)"
   grep -q 'forwarded 1' /tmp/proxy.log || { cat /tmp/proxy.log; fail "the line arrived, but not through the bearer token"; }
   echo "bearer token + tenant: accepted by the proxy, line in Loki"
 else
@@ -603,12 +608,12 @@ expect_refusal "{\"loki_url\":\"$LOKI_PUSH\",\"multiline_containers\":\"a++\"}" 
 # the end of an Alloy string.
 QJOB='e2e "quoted" \ job'
 start_addon "$(python3 -c 'import json,sys; print(json.dumps({"loki_url":sys.argv[1],"job":sys.argv[2]}))' "$LOKI_PUSH" "$QJOB")"
-probe "$QJOB" "ci-probe-quoted-$RUN_ID-$RANDOM"
+probe "$QJOB" "$(marker ci-probe-quoted)"
 echo "a job with a quote and a backslash shipped as that label"
 
 say "9. host_label: a static host label in place of hostname"
 start_addon "{\"loki_url\":\"$LOKI_PUSH\",\"job\":\"e2e-host\",\"host_label\":\"e2e-haos\"}"
-probe e2e-host "ci-probe-host-$RUN_ID-$RANDOM"
+probe e2e-host "$(marker ci-probe-host)"
 if [ -z "$LOCAL" ]; then
   # hostname is in the default stream_labels; host_label must replace it.
   assert_labels "host,job,level,unit"
@@ -638,7 +643,7 @@ say "11. multiline_containers: a traceback becomes one entry"
 if [ -z "$LOCAL" ]; then
   for SM in true false; do
     start_addon "{\"loki_url\":\"$LOKI_PUSH\",\"job\":\"e2e-multi\",\"structured_metadata\":$SM,\"level_from_message\":true,\"multiline_containers\":\"e2e-python\"}"
-    mt="ml-$RUN_ID-$RANDOM"
+    mt="$(marker ml)"
     # Five entries as Docker's journald driver writes a Python traceback: a
     # header, three continuation lines, the next record. Through a file, as
     # in probe_level, so no command line carries the probe text.
@@ -698,7 +703,7 @@ if [ -z "$LOCAL" ]; then
   start_addon "{\"loki_url\":\"$LOKI_PUSH\",\"job\":\"e2e-outage\"}"
   docker exec "$NAME" grep -q 'max_backoff_retries = 0' /etc/alloy/config.alloy || fail "the default loki_max_retries is not 0"
   docker stop "$LOKI_CTR" >/dev/null
-  t="ci-probe-outage-$RUN_ID-$RANDOM"
+  t="$(marker ci-probe-outage)"
   write_probe "$t"
   sleep 45
   loki_back
@@ -709,7 +714,7 @@ if [ -z "$LOCAL" ]; then
   # loki_max_retries 1: the batch is gone within seconds, and Alloy says so.
   start_addon "{\"loki_url\":\"$LOKI_PUSH\",\"job\":\"e2e-drop\",\"loki_max_retries\":1}"
   docker stop "$LOKI_CTR" >/dev/null
-  write_probe "ci-probe-drop-$RUN_ID-$RANDOM"
+  write_probe "$(marker ci-probe-drop)"
   dropped=""
   for _ in $(seq 1 30); do
     case "$(docker logs "$NAME" 2>&1)" in *"dropping data"*) dropped=1; break ;; esac
