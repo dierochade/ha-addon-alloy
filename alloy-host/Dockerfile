@@ -6,7 +6,7 @@
 #
 # The cost is one Renovate cycle of lag: a base change reaches alloy-host when
 # Renovate's next pass opens and merges the digest bump.
-ARG BASE_IMAGE=ghcr.io/dierochade/ha-addon-alloy:1.23.0@sha256:90a7d47159c64779002e4662211f2dbc316fe9b7f3059e232c3447875e7fc8fc
+ARG BASE_IMAGE=ghcr.io/dierochade/ha-addon-alloy:1.23.0.1@sha256:3dd47cce9f07691dfcf9ad4893dd4561c3fde2f43139475a82a78aecfc890690
 FROM ${BASE_IMAGE}
 
 # The generator reads this and adds prometheus.exporter.unix for the host.
