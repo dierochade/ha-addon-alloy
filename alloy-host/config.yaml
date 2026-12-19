@@ -13,7 +13,7 @@ name: Alloy (host metrics)
 # collide with a later base revision; it writes its own changelog section and
 # the gate checks both. A change made together with the base needs no version
 # here: it ships when Renovate moves this onto the new base.
-version: "1.23.0.1"
+version: "1.23.0.2"
 slug: alloy-host
 description: >-
   Ship the Home Assistant OS journal to Loki and host metrics (CPU, memory,
