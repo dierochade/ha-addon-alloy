@@ -29,6 +29,9 @@ heading.
 - `metrics_url` with a query string or a fragment (`?format=openmetrics`) is
   refused with the reason. The query ended up in the request path, escaped, and
   the target answered 404.
+- The `stage: experimental` flag is gone, so Home Assistant no longer labels
+  the app "Experimental" in the store. Nothing else changes with it; the flag
+  was informational only.
 
 ## 1.23.0.2
 

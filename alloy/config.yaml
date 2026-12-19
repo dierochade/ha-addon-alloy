@@ -124,4 +124,3 @@ schema:
   # Bind Grafana Alloy's unauthenticated HTTP server (debug UI) to 0.0.0.0
   # instead of loopback, so a mapped host port reaches it. Debugging only.
   debug_ui: bool
-stage: experimental
