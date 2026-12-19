@@ -604,6 +604,8 @@ expect_refusal "{\"loki_url\":\"$LOKI_PUSH\",\"loki_username\":\"u\",\"loki_bear
 # Regexes `alloy validate` would pass and Alloy would then fail to build.
 expect_refusal "{\"loki_url\":\"$LOKI_PUSH\",\"multiline_containers\":\"x|y)\"}" "not a valid regex"
 expect_refusal "{\"loki_url\":\"$LOKI_PUSH\",\"multiline_containers\":\"a++\"}" "stacked quantifier"
+# jq compiles this, Go's RE2 (Alloy) does not know the x flag.
+expect_refusal "{\"loki_url\":\"$LOKI_PUSH\",\"multiline_containers\":\"(?x)a\"}" "must not contain '(?'"
 # A job with a quote and a backslash is a label value like any other, not
 # the end of an Alloy string.
 QJOB='e2e "quoted" \ job'

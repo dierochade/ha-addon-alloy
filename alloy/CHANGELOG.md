@@ -16,6 +16,13 @@ goes directly under the marker below, which Renovate needs to find its
 heading.
 
 <!-- renovate:alloy-release -->
+## 1.23.0.2
+
+- `multiline_containers` refuses `(?`, so an inline flag such as `(?x)` is
+  stopped at start with the reason. The check that compiles the regex reads
+  those flags differently from Grafana Alloy's engine, which would have
+  failed at start instead.
+
 ## 1.23.0.1
 
 - Base image `ghcr.io/home-assistant/base-debian` trixie-2026.11.1, with
