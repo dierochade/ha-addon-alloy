@@ -85,9 +85,12 @@ fail() {
 DATA=""
 run_addon() {
   # A fresh directory per run: the container writes into it as root, and the
-  # runner user cannot remove that afterwards.
-  DATA="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/addon-data-$RANDOM$RANDOM"
-  mkdir -p "$DATA"; chmod 777 "$DATA"
+  # runner user cannot remove that afterwards. KEEP_DATA=1 reuses the one the
+  # previous run left, for the tests that check what a new start cleans up.
+  if [ -z "${KEEP_DATA:-}" ] || [ -z "$DATA" ]; then
+    DATA="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/addon-data-$RANDOM$RANDOM"
+    mkdir -p "$DATA"; chmod 777 "$DATA"
+  fi
   local opts="$1"
   # The host variant has host_metrics on by default and refuses to start
   # without somewhere to send them - so every run of it gets the Prometheus.
@@ -578,7 +581,10 @@ if [ -z "$LOCAL" ]; then
   grep -q 'forwarded 0' /tmp/proxy.log || { cat /tmp/proxy.log; fail "the line arrived, but not through basic auth"; }
   echo "basic auth + tenant: accepted by the proxy, line in Loki"
 
-  start_addon "$(python3 -c 'import json,sys; print(json.dumps({"loki_url":sys.argv[1],"job":"e2e-bearer","loki_bearer_token":sys.argv[2],"loki_tenant_id":sys.argv[3]}))' "$PROXY_PUSH" "$LOKI_TOKEN" "$LOKI_TENANT")"
+  # Over the data the basic-auth run just left: the password file it wrote
+  # must be there before, and gone after, or the cleanup check proves nothing.
+  [ -e "$DATA/loki.password" ] || fail "no password file from the basic-auth run to clean up"
+  KEEP_DATA=1 start_addon "$(python3 -c 'import json,sys; print(json.dumps({"loki_url":sys.argv[1],"job":"e2e-bearer","loki_bearer_token":sys.argv[2],"loki_tenant_id":sys.argv[3]}))' "$PROXY_PUSH" "$LOKI_TOKEN" "$LOKI_TENANT")"
   docker exec "$NAME" test -e /data/loki.password && fail "the unused password file was left behind"
   probe e2e-bearer "$(marker ci-probe-bearer)"
   grep -q 'forwarded 1' /tmp/proxy.log || { cat /tmp/proxy.log; fail "the line arrived, but not through the bearer token"; }
