@@ -17,17 +17,19 @@ Install only **one** of these, never both:
 2. Select **Menu** > **Repositories** > **Add**
 3. Enter `https://github.com/dierochade/ha-addon-alloy` and select **Add**
 4. Install **Alloy** or **Alloy (host metrics)**
-5. Set `loki_url`, start the app, and turn on **Watchdog** on its Info tab
+5. Set `loki_url` (**Alloy (host metrics)** also needs `metrics_remote_write_url`, or `host_metrics: false`), start the app, and turn on **Watchdog** on its Info tab
 
 Switching from another Alloy app: install this one, copy the options over (⋮ > **Edit in YAML**), stop the old one, start this one.
 
 ## Configuration
 
-The only required option is your Loki push endpoint:
+The only required option of **Alloy** is your Loki push endpoint:
 
 ```yaml
 loki_url: "http://xxx.xxx.xxx.xxx:3100/loki/api/v1/push"
 ```
+
+**Alloy (host metrics)** ships host metrics by default, so it also needs a Prometheus remote-write endpoint (`metrics_remote_write_url`) and refuses to start without one. Set `host_metrics: false` to run it without.
 
 All options: [alloy/DOCS.md](alloy/DOCS.md) and [alloy-host/DOCS.md](alloy-host/DOCS.md), or the app's **Documentation** tab.
 
@@ -42,7 +44,7 @@ All options: [alloy/DOCS.md](alloy/DOCS.md) and [alloy-host/DOCS.md](alloy-host/
 - Levels read from the message (`level_from_message`)
 - Colour codes removed (`strip_ansi`)
 - Python tracebacks joined into one entry (`multiline_containers`)
-- No log loss during a Loki outage (`loki_max_retries`)
+- A Loki outage delays lines instead of losing them (`loki_max_retries`); limits: a restart during the outage loses what is in memory, and a start never reads back more than 7 hours of journal (see `DOCS.md`)
 - Your own Grafana Alloy configuration (`additional_config`, `raw_config`)
 
 **Metrics (optional)**

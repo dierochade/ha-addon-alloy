@@ -66,7 +66,7 @@ Grafana Alloy does not get the `SUPERVISOR_TOKEN` the Supervisor gives every app
 
 - The image's health check asks Grafana Alloy's `/-/ready` every 30 s. Home Assistant restarts an add-on that turns unhealthy **only when Watchdog is on** (the add-on's Info tab). Watchdog is off by default; turn it on.
 - A crash of Grafana Alloy is restarted inside the add-on, at least one second apart. A crash *series* - three within 60 s, typically a configuration that parses but cannot start, such as a bad `additional_config` - stops the add-on instead, with the reason in its log. Home Assistant then shows it as stopped, and Watchdog (when on) restarts it a limited number of times.
-- A Grafana Loki outage delays lines instead of losing them (`loki_max_retries: 0`): the journal is the buffer. What is in memory - up to about 11 MiB, one batch plus Grafana Alloy's queue - is lost if the add-on restarts during the outage. After Grafana Loki returns, the next attempt can take up to 5 minutes (the longest backoff). With a value above 0, a batch is dropped once its retries are used up; `self_metrics` counts those in `loki_write_dropped_entries_total`.
+- A Grafana Loki outage delays lines instead of losing them (`loki_max_retries: 0`): the journal is the buffer. What is in memory - up to about 11 MiB, one batch plus Grafana Alloy's queue - is lost if the add-on restarts during the outage. On every start Grafana Alloy resumes from its saved position but never reads back further than 7 hours (its `max_age`), so lines older than that are skipped when the add-on was stopped, or restarted during an outage, for longer. After Grafana Loki returns, the next attempt can take up to 5 minutes (the longest backoff). With a value above 0, a batch is dropped once its retries are used up; `self_metrics` counts those in `loki_write_dropped_entries_total`.
 - None of this notices a Grafana Loki that rejects everything (a 4xx answer drops the batch at once), nor a pipeline that ships nothing. Alert on the receiving side when the stream goes silent: `absent_over_time({job="systemd-journal"}[30m])`, with your own `job` and host label. `count_over_time(...) == 0` does not work for this: a silent stream returns no series at all, so the comparison never fires.
 
 ## Expert: raw configuration mode
@@ -79,12 +79,16 @@ One thing to know when writing your own pipeline: set the `job` label in a `loki
 
 ## Advanced: Additional Config
 
-The `additional_config` option lets you append raw Grafana Alloy config blocks. For example, to also scrape a file:
+The `additional_config` option lets you append raw Grafana Alloy config blocks. They can send to the generated outputs: `loki.write.loki.receiver` always, and `prometheus.remote_write.metrics.receiver` when any metrics option is on (that needs `metrics_remote_write_url`). For example, to also scrape another Prometheus endpoint:
 
 ```
-local.file_match "extra" { path_targets = [{__path__ = "/config/home-assistant.log"}] }
-loki.source.file "extra" { targets = local.file_match.extra.targets forward_to = [loki.write.loki.receiver] }
+prometheus.scrape "extra" {
+  targets    = [{ __address__ = "192.168.1.50:9100" }]
+  forward_to = [prometheus.remote_write.metrics.receiver]
+}
 ```
+
+Files are out of reach: the add-on mounts no Home Assistant directory (not `/config`) and its AppArmor profile grants no access to one, so `loki.source.file` cannot read, for example, `home-assistant.log`. Home Assistant Core's log is already in the journal.
 
 Note: This is injected as-is into the config file. Syntax errors will prevent Grafana Alloy from starting.
 
@@ -99,7 +103,7 @@ Keep secrets out of it where you can. A password written here is in the generate
 
 ## Unattended updates - what this posture is, and what it is not for
 
-This add-on updates itself: Renovate proposes each Grafana Alloy release and each base image update (after it is at least 3 days old), CI builds the image and runs it **under its AppArmor profile in enforce mode against a real journal and a real Grafana Loki**, a green gate automerges, the image is published, and Home Assistant's per-add-on auto-update installs it. A base image update has no version of its own, so a bot gives it the next add-on revision (`1.21.0` → `1.21.0.1`) before the gate passes. The actions that build and publish are pinned by commit SHA and their bumps stay manual - a compromised build action is the one thing the gate cannot catch.
+This add-on updates itself: Renovate proposes each Grafana Alloy release (after it is at least 3 days old) and each base image update, CI builds the image and runs it **under its AppArmor profile in enforce mode against a real journal and a real Grafana Loki**, a green gate automerges, the image is published, and Home Assistant's per-add-on auto-update installs it. A base image update has no version of its own, so a bot gives it the next add-on revision (`1.21.0` → `1.21.0.1`) before the gate passes. The 3-day hold is also configured for the base image, but GHCR serves no release timestamps, so Renovate lets a base image update through without waiting (`minimumReleaseAgeBehaviour: timestamp-optional`) until it can read them. The actions that build and publish are pinned by commit SHA and their bumps stay manual - a compromised build action is the one thing the gate cannot catch.
 
 **One version, one image.** A version is published once and its tag never moves. The same version string therefore means the same image on every host, and a change that is not in a new version is in no image at all: the gate fails a pull request that changes the image, the profile or the options without one.
 

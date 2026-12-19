@@ -156,7 +156,9 @@ configuration:
     description: >-
       Raw Grafana Alloy configuration appended to the generated file, for
       extra sources or pipelines. Validated before Grafana Alloy starts; a syntax
-      error stops the add-on with the parser's message in its log.
+      error stops the add-on with the parser's message in its log. Keep
+      secrets out of it where you can: written here, a password is in the
+      generated file and, on a syntax error near it, in the log.
   debug_ui:
     name: Debug UI on the network
     description: >-
