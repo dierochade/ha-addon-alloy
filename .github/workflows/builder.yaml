@@ -120,7 +120,8 @@ jobs:
     with:
       app: ${{ matrix.app }}
       publish: ${{ github.event_name == 'push' }}
-    secrets: inherit
+    # No `secrets: inherit`: build-app uses only GITHUB_TOKEN, which a called
+    # workflow always has. The release app's key stays out of this path.
 
   # THE ONE CHECK BRANCH PROTECTION REQUIRES. It always reports, even when the
   # build was skipped because no add-on file changed: a required check that is

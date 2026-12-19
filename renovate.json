@@ -165,11 +165,12 @@
       "automerge": true
     },
     {
-      "description": "Actions (uses: lines, github-tags datasource) never automerge; Renovate proposes SHA bumps for a human to read. Docker images referenced in workflows are content and keep their own rules.",
+      "description": "Actions (uses: lines, github-tags datasource) never automerge; Renovate proposes SHA bumps for a human to read, 7 days after release - a compromised release is usually found within days, and an action runs with the workflow's credentials once its PR exists. Docker images referenced in workflows are content and keep their own rules.",
       "matchManagers": [
         "github-actions"
       ],
       "automerge": false,
+      "minimumReleaseAge": "7 days",
       "matchDatasources": [
         "github-tags"
       ]
