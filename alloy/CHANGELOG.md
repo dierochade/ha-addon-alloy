@@ -16,6 +16,23 @@ goes directly under the marker below, which Renovate needs to find its
 heading.
 
 <!-- renovate:alloy-release -->
+## 1.23.0.3
+
+- An interval (`metrics_interval`, `host_metrics_interval`) of zero (`0s`,
+  `0m`) is refused at start with the reason; it used to be accepted and turned
+  into a one- or ten-second timeout. A leading zero is now read as decimal:
+  `08s` stopped the add-on with an arithmetic error and `010s` got a timeout
+  of four seconds instead of five.
+- `raw_config` no longer checks `multiline_containers`, which it ignores: an
+  invalid value left over from the generated mode could stop a valid raw
+  configuration from starting.
+- `metrics_url` with a query string or a fragment (`?format=openmetrics`) is
+  refused with the reason. The query ended up in the request path, escaped, and
+  the target answered 404.
+- The `stage: experimental` flag is gone, so Home Assistant no longer labels
+  the app "Experimental" in the store. Nothing else changes with it; the flag
+  was informational only.
+
 ## 1.23.0.2
 
 - `multiline_containers` refuses `(?`, so an inline flag such as `(?x)` is

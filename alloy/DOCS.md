@@ -44,12 +44,12 @@ Off by default. When on, the add-on scrapes one OpenMetrics endpoint - by defaul
 |---|---|---|
 | `metrics_enabled` | `false` | Turn the scrape on |
 | `self_metrics` | `false` | Also send Grafana Alloy's own metrics, as job `alloy`: build info and, per component, `loki_write_sent_entries_total`, `loki_write_dropped_entries_total`, `loki_write_batch_retries_total` - what tells a pipeline that ships from one that only runs. Needs `metrics_remote_write_url`; uses `metrics_interval` and `metrics_instance` |
-| `metrics_url` | `http://homeassistant:8123/api/prometheus` | What to scrape. The default is Home Assistant Core as seen from the add-on network; it only answers if `prometheus:` is in your `configuration.yaml` ([docs](https://www.home-assistant.io/integrations/prometheus/)) |
+| `metrics_url` | `http://homeassistant:8123/api/prometheus` | What to scrape. The default is Home Assistant Core as seen from the add-on network, a path only (a query string is refused); it only answers if `prometheus:` is in your `configuration.yaml` ([docs](https://www.home-assistant.io/integrations/prometheus/)) |
 | `metrics_token` | *(empty)* | Bearer token for the scrape. For Home Assistant: a **long-lived access token of a dedicated user** (see below). Stored in a 0600 file inside the add-on, never in the generated config |
 | `metrics_remote_write_url` | *(required when enabled)* | Where to send the metrics, e.g. `http://192.168.1.45:9090/api/v1/write` (Prometheus needs `--web.enable-remote-write-receiver`), or a hosted endpoint |
 | `metrics_remote_write_user` / `metrics_remote_write_password` | *(empty)* | Basic auth for the remote_write, as hosted Prometheus services (Grafana Cloud and others) require |
 | `metrics_instance` | *(container hostname)* | The `instance` label on the metrics. Neither the add-on nor Grafana Alloy can see the Home Assistant OS hostname, so set this to name your host |
-| `metrics_interval` | `60s` | Scrape interval. The timeout is derived (half the interval, at most 10s), so a very short interval means a very short timeout - a large Home Assistant (hundreds of entities) may need several seconds to answer `/api/prometheus`. Keep this at `15s` or more on big instances |
+| `metrics_interval` | `60s` | Scrape interval, a whole number above zero with `s`, `m` or `h` (for example `30s` or `2m`). The timeout is derived (half the interval, at most 10s), so a very short interval means a very short timeout - a large Home Assistant (hundreds of entities) may need several seconds to answer `/api/prometheus`. Keep this at `15s` or more on big instances |
 | `metrics_job` | `homeassistant` | The `job` label on the metrics |
 
 **A token for Home Assistant, least privilege:** create a *user* (Settings → People → Users tab), not a person - a person would become an entity the scrape exports. The `/api/prometheus` endpoint only needs to read, so put the user in the read-only group; the UI does not offer it, but from an admin session the websocket command `{"type":"config/auth/update","user_id":"<id>","group_ids":["system-read-only"],"local_only":true}` does. Then log in as that user once and create a long-lived access token under Profile → Security. That token can read every entity and control none.
@@ -66,7 +66,7 @@ Grafana Alloy does not get the `SUPERVISOR_TOKEN` the Supervisor gives every app
 
 - The image's health check asks Grafana Alloy's `/-/ready` every 30 s. Home Assistant restarts an add-on that turns unhealthy **only when Watchdog is on** (the add-on's Info tab). Watchdog is off by default; turn it on.
 - A crash of Grafana Alloy is restarted inside the add-on, at least one second apart. A crash *series* - three within 60 s, typically a configuration that parses but cannot start, such as a bad `additional_config` - stops the add-on instead, with the reason in its log. Home Assistant then shows it as stopped, and Watchdog (when on) restarts it a limited number of times.
-- A Grafana Loki outage delays lines instead of losing them (`loki_max_retries: 0`): the journal is the buffer. What is in memory - up to about 11 MiB, one batch plus Grafana Alloy's queue - is lost if the add-on restarts during the outage. After Grafana Loki returns, the next attempt can take up to 5 minutes (the longest backoff). With a value above 0, a batch is dropped once its retries are used up; `self_metrics` counts those in `loki_write_dropped_entries_total`.
+- A Grafana Loki outage delays lines instead of losing them (`loki_max_retries: 0`): the journal is the buffer. What is in memory - up to about 11 MiB, one batch plus Grafana Alloy's queue - is lost if the add-on restarts during the outage. On every start Grafana Alloy resumes from its saved position but never reads back further than 7 hours (its `max_age`), so lines older than that are skipped when the add-on was stopped, or restarted during an outage, for longer. After Grafana Loki returns, the next attempt can take up to 5 minutes (the longest backoff). With a value above 0, a batch is dropped once its retries are used up; `self_metrics` counts those in `loki_write_dropped_entries_total`.
 - None of this notices a Grafana Loki that rejects everything (a 4xx answer drops the batch at once), nor a pipeline that ships nothing. Alert on the receiving side when the stream goes silent: `absent_over_time({job="systemd-journal"}[30m])`, with your own `job` and host label. `count_over_time(...) == 0` does not work for this: a silent stream returns no series at all, so the comparison never fires.
 
 ## Expert: raw configuration mode
@@ -79,12 +79,16 @@ One thing to know when writing your own pipeline: set the `job` label in a `loki
 
 ## Advanced: Additional Config
 
-The `additional_config` option lets you append raw Grafana Alloy config blocks. For example, to also scrape a file:
+The `additional_config` option lets you append raw Grafana Alloy config blocks. They can send to the generated outputs: `loki.write.loki.receiver` always, and `prometheus.remote_write.metrics.receiver` when any metrics option is on (that needs `metrics_remote_write_url`). For example, to also scrape another Prometheus endpoint:
 
 ```
-local.file_match "extra" { path_targets = [{__path__ = "/config/home-assistant.log"}] }
-loki.source.file "extra" { targets = local.file_match.extra.targets forward_to = [loki.write.loki.receiver] }
+prometheus.scrape "extra" {
+  targets    = [{ __address__ = "192.168.1.50:9100" }]
+  forward_to = [prometheus.remote_write.metrics.receiver]
+}
 ```
+
+Files are out of reach: the add-on mounts no Home Assistant directory (not `/config`) and its AppArmor profile grants no access to one, so `loki.source.file` cannot read, for example, `home-assistant.log`. Home Assistant Core's log is already in the journal.
 
 Note: This is injected as-is into the config file. Syntax errors will prevent Grafana Alloy from starting.
 
@@ -99,7 +103,7 @@ Keep secrets out of it where you can. A password written here is in the generate
 
 ## Unattended updates - what this posture is, and what it is not for
 
-This add-on updates itself: Renovate proposes each Grafana Alloy release and each base image update (after it is at least 3 days old), CI builds the image and runs it **under its AppArmor profile in enforce mode against a real journal and a real Grafana Loki**, a green gate automerges, the image is published, and Home Assistant's per-add-on auto-update installs it. A base image update has no version of its own, so a bot gives it the next add-on revision (`1.21.0` → `1.21.0.1`) before the gate passes. The actions that build and publish are pinned by commit SHA and their bumps stay manual - a compromised build action is the one thing the gate cannot catch.
+This add-on updates itself: Renovate proposes each Grafana Alloy release (after it is at least 3 days old) and each base image update, CI builds the image and runs it **under its AppArmor profile in enforce mode against a real journal and a real Grafana Loki**, a green gate automerges, the image is published, and Home Assistant's per-add-on auto-update installs it. A base image update has no version of its own, so a bot gives it the next add-on revision (`1.21.0` → `1.21.0.1`) before the gate passes. The 3-day hold is also configured for the base image, but GHCR serves no release timestamps, so Renovate lets a base image update through without waiting (`minimumReleaseAgeBehaviour: timestamp-optional`) until it can read them. The actions that build and publish are pinned by commit SHA; Renovate proposes their bumps 7 days after release, and they stay manual - a compromised build action is the one thing the gate cannot catch.
 
 **One version, one image.** A version is published once and its tag never moves. The same version string therefore means the same image on every host, and a change that is not in a new version is in no image at all: the gate fails a pull request that changes the image, the profile or the options without one.
 

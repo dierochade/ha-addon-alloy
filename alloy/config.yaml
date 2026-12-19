@@ -11,7 +11,7 @@ name: Alloy
 # every change to the image, the profile or the options needs a new revision
 # (the gate says which), and on a Renovate base image bump the revision bot
 # (.github/workflows/revision.yaml) writes it.
-version: "1.23.0.2"
+version: "1.23.0.3"
 slug: alloy
 description: >-
   Ship the Home Assistant OS systemd journal to Loki with Grafana Alloy.
@@ -124,4 +124,3 @@ schema:
   # Bind Grafana Alloy's unauthenticated HTTP server (debug UI) to 0.0.0.0
   # instead of loopback, so a mapped host port reaches it. Debugging only.
   debug_ui: bool
-stage: experimental

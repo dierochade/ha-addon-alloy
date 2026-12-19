@@ -85,9 +85,12 @@ fail() {
 DATA=""
 run_addon() {
   # A fresh directory per run: the container writes into it as root, and the
-  # runner user cannot remove that afterwards.
-  DATA="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/addon-data-$RANDOM$RANDOM"
-  mkdir -p "$DATA"; chmod 777 "$DATA"
+  # runner user cannot remove that afterwards. KEEP_DATA=1 reuses the one the
+  # previous run left, for the tests that check what a new start cleans up.
+  if [ -z "${KEEP_DATA:-}" ] || [ -z "$DATA" ]; then
+    DATA="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/addon-data-$RANDOM$RANDOM"
+    mkdir -p "$DATA"; chmod 777 "$DATA"
+  fi
   local opts="$1"
   # The host variant has host_metrics on by default and refuses to start
   # without somewhere to send them - so every run of it gets the Prometheus.
@@ -578,7 +581,10 @@ if [ -z "$LOCAL" ]; then
   grep -q 'forwarded 0' /tmp/proxy.log || { cat /tmp/proxy.log; fail "the line arrived, but not through basic auth"; }
   echo "basic auth + tenant: accepted by the proxy, line in Loki"
 
-  start_addon "$(python3 -c 'import json,sys; print(json.dumps({"loki_url":sys.argv[1],"job":"e2e-bearer","loki_bearer_token":sys.argv[2],"loki_tenant_id":sys.argv[3]}))' "$PROXY_PUSH" "$LOKI_TOKEN" "$LOKI_TENANT")"
+  # Over the data the basic-auth run just left: the password file it wrote
+  # must be there before, and gone after, or the cleanup check proves nothing.
+  [ -e "$DATA/loki.password" ] || fail "no password file from the basic-auth run to clean up"
+  KEEP_DATA=1 start_addon "$(python3 -c 'import json,sys; print(json.dumps({"loki_url":sys.argv[1],"job":"e2e-bearer","loki_bearer_token":sys.argv[2],"loki_tenant_id":sys.argv[3]}))' "$PROXY_PUSH" "$LOKI_TOKEN" "$LOKI_TENANT")"
   docker exec "$NAME" test -e /data/loki.password && fail "the unused password file was left behind"
   probe e2e-bearer "$(marker ci-probe-bearer)"
   grep -q 'forwarded 1' /tmp/proxy.log || { cat /tmp/proxy.log; fail "the line arrived, but not through the bearer token"; }
@@ -606,6 +612,22 @@ expect_refusal "{\"loki_url\":\"$LOKI_PUSH\",\"multiline_containers\":\"x|y)\"}"
 expect_refusal "{\"loki_url\":\"$LOKI_PUSH\",\"multiline_containers\":\"a++\"}" "stacked quantifier"
 # jq compiles this, Go's RE2 (Alloy) does not know the x flag.
 expect_refusal "{\"loki_url\":\"$LOKI_PUSH\",\"multiline_containers\":\"(?x)a\"}" "must not contain '(?'"
+# raw_config ignores multiline_containers, so a bad value left over from the
+# generated mode must not stop it.
+start_addon "$(printf '%s' "$raw_opts" | python3 -c 'import json,sys; o=json.load(sys.stdin); o["multiline_containers"]="x|y)"; print(json.dumps(o))')"
+case "$(docker logs "$NAME" 2>&1)" in *"RAW CONFIG"*) echo "raw_config started despite an invalid multiline_containers" ;; *) fail "raw_config did not start with a leftover multiline_containers" ;; esac
+# Intervals: zero is no interval, and a leading zero is decimal (08s was an
+# arithmetic error, 010s a timeout of four seconds, in the octal reading).
+RW="http://host.docker.internal:$PROM_PORT/api/v1/write"
+expect_refusal "{\"loki_url\":\"$LOKI_PUSH\",\"self_metrics\":true,\"metrics_remote_write_url\":\"$RW\",\"metrics_interval\":\"0s\"}" "above zero"
+expect_refusal "{\"loki_url\":\"$LOKI_PUSH\",\"self_metrics\":true,\"metrics_remote_write_url\":\"$RW\",\"metrics_interval\":\"0m\"}" "above zero"
+for iv_t in 08s:4s 010s:5s; do
+  start_addon "{\"loki_url\":\"$LOKI_PUSH\",\"job\":\"e2e-interval\",\"self_metrics\":true,\"metrics_remote_write_url\":\"$RW\",\"metrics_interval\":\"${iv_t%%:*}\"}"
+  docker exec "$NAME" grep -q "scrape_timeout *= \"${iv_t##*:}\"" /etc/alloy/config.alloy || fail "metrics_interval ${iv_t%%:*}: the timeout is not ${iv_t##*:}"
+done
+echo "intervals: zero refused, a leading zero read as decimal"
+# A query string in metrics_url would be sent escaped as part of the path.
+expect_refusal "{\"loki_url\":\"$LOKI_PUSH\",\"metrics_enabled\":true,\"metrics_url\":\"http://host.docker.internal:9/metrics?format=openmetrics\",\"metrics_remote_write_url\":\"$RW\"}" "must not carry a query string"
 # A job with a quote and a backslash is a label value like any other, not
 # the end of an Alloy string.
 QJOB='e2e "quoted" \ job'

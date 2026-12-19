@@ -25,6 +25,13 @@ on:
     branches:
       - main
     types: [opened, synchronize, reopened]
+    # Only a change to an add-on directory can need a revision. A pull request
+    # that touches nothing there - an action bump, above all one of
+    # create-github-app-token itself - never starts this job, so a proposed
+    # action version does not run with the release app's key before review.
+    paths:
+      - "alloy/**"
+      - "alloy-host/**"
 
 permissions:
   contents: read
