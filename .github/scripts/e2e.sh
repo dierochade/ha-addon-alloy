@@ -612,6 +612,22 @@ expect_refusal "{\"loki_url\":\"$LOKI_PUSH\",\"multiline_containers\":\"x|y)\"}"
 expect_refusal "{\"loki_url\":\"$LOKI_PUSH\",\"multiline_containers\":\"a++\"}" "stacked quantifier"
 # jq compiles this, Go's RE2 (Alloy) does not know the x flag.
 expect_refusal "{\"loki_url\":\"$LOKI_PUSH\",\"multiline_containers\":\"(?x)a\"}" "must not contain '(?'"
+# raw_config ignores multiline_containers, so a bad value left over from the
+# generated mode must not stop it.
+start_addon "$(printf '%s' "$raw_opts" | python3 -c 'import json,sys; o=json.load(sys.stdin); o["multiline_containers"]="x|y)"; print(json.dumps(o))')"
+case "$(docker logs "$NAME" 2>&1)" in *"RAW CONFIG"*) echo "raw_config started despite an invalid multiline_containers" ;; *) fail "raw_config did not start with a leftover multiline_containers" ;; esac
+# Intervals: zero is no interval, and a leading zero is decimal (08s was an
+# arithmetic error, 010s a timeout of four seconds, in the octal reading).
+RW="http://host.docker.internal:$PROM_PORT/api/v1/write"
+expect_refusal "{\"loki_url\":\"$LOKI_PUSH\",\"self_metrics\":true,\"metrics_remote_write_url\":\"$RW\",\"metrics_interval\":\"0s\"}" "above zero"
+expect_refusal "{\"loki_url\":\"$LOKI_PUSH\",\"self_metrics\":true,\"metrics_remote_write_url\":\"$RW\",\"metrics_interval\":\"0m\"}" "above zero"
+for iv_t in 08s:4s 010s:5s; do
+  start_addon "{\"loki_url\":\"$LOKI_PUSH\",\"job\":\"e2e-interval\",\"self_metrics\":true,\"metrics_remote_write_url\":\"$RW\",\"metrics_interval\":\"${iv_t%%:*}\"}"
+  docker exec "$NAME" grep -q "scrape_timeout *= \"${iv_t##*:}\"" /etc/alloy/config.alloy || fail "metrics_interval ${iv_t%%:*}: the timeout is not ${iv_t##*:}"
+done
+echo "intervals: zero refused, a leading zero read as decimal"
+# A query string in metrics_url would be sent escaped as part of the path.
+expect_refusal "{\"loki_url\":\"$LOKI_PUSH\",\"metrics_enabled\":true,\"metrics_url\":\"http://host.docker.internal:9/metrics?format=openmetrics\",\"metrics_remote_write_url\":\"$RW\"}" "must not carry a query string"
 # A job with a quote and a backslash is a label value like any other, not
 # the end of an Alloy string.
 QJOB='e2e "quoted" \ job'
