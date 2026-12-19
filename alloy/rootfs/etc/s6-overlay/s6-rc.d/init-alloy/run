@@ -605,6 +605,7 @@ if [ "${METRICS_ENABLED}" = "true" ]; then
     else
         rm -f "${TOKEN_FILE}"
     fi
+    cleartext_creds "${METRICS_URL}" "$([ -n "${auth}" ] && echo bearer || echo none)"
     echo " metrics: $(redact "${scheme}://${hostport}${path}") every ${METRICS_INTERVAL} as job ${METRICS_JOB} (token: $([ -n "${auth}" ] && echo set || echo none))"
     cat >> "${CONFIG_FILE}" <<EOF
 

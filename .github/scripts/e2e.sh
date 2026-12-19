@@ -277,7 +277,7 @@ our_meta() {
 # /metrics endpoint that answers only to one exact bearer token. Both are
 # reachable from the container as host.docker.internal.
 # renovate: datasource=docker depName=prom/prometheus
-PROM_TAG="v3.17.0"
+PROM_TAG="v3.17.0@sha256:a6f2ddb4d32d78318cb4b13444db5bc15121785be19b74599ae1067a9a20761c"
 PROM_PORT=9090
 STUB_PORT=9111
 STUB_TOKEN="e2e-token-$RUN_ID-$RANDOM"
@@ -524,6 +524,7 @@ start_addon "{\"loki_url\":\"$LOKI_PUSH\",\"log_level\":\"info\",\"metrics_enabl
 tlen=$(docker exec "$NAME" sh -c 'wc -c < /data/metrics.token')
 [ "$tlen" = "${#STUB_TOKEN}" ] || fail "token file is $tlen bytes, token is ${#STUB_TOKEN}: a stray byte (newline?) would break the header"
 [ "$(docker exec "$NAME" stat -c '%a' /data/metrics.token)" = "600" ] || fail "token file is not 0600"
+case "$(docker logs "$NAME" 2>&1)" in *"$STUB_PORT/metrics is http:// - the credentials cross the network unencrypted"*) : ;; *) fail "no warning for the metrics bearer token over http://" ;; esac
 found=""
 for _ in $(seq 1 24); do
   sleep 5

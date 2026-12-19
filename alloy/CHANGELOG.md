@@ -16,6 +16,14 @@ goes directly under the marker below, which Renovate needs to find its
 heading.
 
 <!-- renovate:alloy-release -->
+## 1.23.0.4
+
+- A `metrics_token` sent to an `http://` `metrics_url` now logs the same
+  warning as Loki and remote write: the token crosses the network unencrypted.
+  The default URL (Home Assistant inside the add-on network) is `http://` too,
+  so every setup with a token sees the warning once per start; the scrape
+  itself is unchanged.
+
 ## 1.23.0.3
 
 - An interval (`metrics_interval`, `host_metrics_interval`) of zero (`0s`,
