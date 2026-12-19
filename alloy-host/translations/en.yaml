@@ -100,8 +100,9 @@ configuration:
   metrics_url:
     name: Metrics URL
     description: >-
-      What to scrape. Default http://homeassistant:8123/api/prometheus, which
-      only answers if "prometheus:" is in your configuration.yaml.
+      What to scrape: a path only, no ?query or #fragment. Default
+      http://homeassistant:8123/api/prometheus, which only answers if
+      "prometheus:" is in your configuration.yaml.
   metrics_token:
     name: Metrics bearer token
     description: >-
@@ -127,8 +128,9 @@ configuration:
   metrics_interval:
     name: Scrape interval
     description: >-
-      Default 60s. The timeout is half the interval (at most 10s); large
-      instances need 15s or more.
+      Default 60s. A whole number above zero with s, m or h, for example 30s
+      or 2m. The timeout is half the interval (at most 10s); large instances
+      need 15s or more.
   metrics_job:
     name: Metrics job label
     description: The "job" label on the scraped metrics. Default homeassistant.
@@ -143,7 +145,9 @@ configuration:
     description: The "job" label on the host metrics. Default node.
   host_metrics_interval:
     name: Host metrics interval
-    description: Default 30s. The timeout is half the interval (at most 10s).
+    description: >-
+      Default 30s. A whole number above zero with s, m or h, for example 15s
+      or 1m. The timeout is half the interval (at most 10s).
   raw_config:
     name: Raw configuration mode
     description: >-

@@ -64,7 +64,7 @@ All options: [alloy/DOCS.md](alloy/DOCS.md) and [alloy-host/DOCS.md](alloy-host/
 - Grafana Alloy verified against Grafana's checksums
 - CI test gate: the image under its AppArmor profile against a real journal, Loki and Prometheus
 - Renovate updates Grafana Alloy and the base image automatically
-- Version = Grafana Alloy version + app revision (`1.22.0.5`); see [CHANGELOG.md](alloy/CHANGELOG.md)
+- Version = Grafana Alloy version + app revision (`1.23.0.3`); see [CHANGELOG.md](alloy/CHANGELOG.md)
 
 ## Credits
 
