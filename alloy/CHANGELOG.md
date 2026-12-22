@@ -16,6 +16,30 @@ goes directly under the marker below, which Renovate needs to find its
 heading.
 
 <!-- renovate:alloy-release -->
+## 1.23.0.5
+
+- With `structured_metadata` on, a journal entry without a message is dropped.
+  It was sent to Loki as JSON with all its journal fields, which can include a
+  process's command line.
+- A URL that is refused is no longer shown in the add-on log, only the option's
+  name: it can hold a password or a token.
+- `loki_max_retries` above 0 now means retries. Grafana Alloy counts the first
+  push too, so `1` never retried and every other value was one short. The
+  default, `0` (until it succeeds), is unchanged.
+- `multiline_containers` with a pattern that can match nothing, such as `.*`,
+  no longer joins lines of host services.
+- `level_from_message` reads the first line of a joined traceback only. A level
+  named further down could replace the level of the record.
+- **Refused at start, with the reason:** a `loki_url`, `metrics_url` or
+  `metrics_remote_write_url` without a host or with a port that is no number; a
+  `metrics_remote_write_password` without a `metrics_remote_write_user` (it was
+  ignored, and the metrics went out without authentication); `raw_config` with
+  only blank lines or `//` comments.
+- A `$` in `metrics_instance` or `host_metrics_job` stays a `$` in the labels of
+  the self and host metrics.
+- Documentation: what a long Loki outage can still lose, and that `429` is
+  retried while other 4xx answers are not.
+
 ## 1.23.0.4
 
 - A `metrics_token` sent to an `http://` `metrics_url` now logs the same

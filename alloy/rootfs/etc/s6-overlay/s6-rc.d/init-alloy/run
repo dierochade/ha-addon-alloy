@@ -20,22 +20,35 @@ opt() { jq -r "$1" "${OPTIONS_FILE}"; }
 # default. Every optional key is listed in config.yaml's options with "" so the
 # form shows it; jq's // would treat that "" as a value.
 optd() { jq -r --arg d "$2" ".$1 | if . == null or . == \"\" then \$d else . end" "${OPTIONS_FILE}"; }
-# alloy_str <value>: the value as the inside of an Alloy string literal, for
-# every option that lands between quotes in the config. Backslash and double
-# quote are escaped, so a `"` in a job name is a `"` in the label and not the
-# end of the string. No label, URL or name means a newline or another control
-# character, so those are refused with the option's value shown.
-# Use as VAR=$(alloy_str "$x"), never with `local`: under set -e the failed
+# alloy_str <option> <value>: the value as the inside of an Alloy string
+# literal, for every option that lands between quotes in the config. Backslash
+# and double quote are escaped, so a `"` in a job name is a `"` in the label and
+# not the end of the string. No label, URL or name means a newline or another
+# control character, so those are refused - by the option's name, never its
+# value: a URL can carry a password, and this log ends up in Loki.
+# Use as VAR=$(alloy_str name "$x"), never with `local`: under set -e the failed
 # substitution then stops the script.
 alloy_str() {
-    case "$1" in *[[:cntrl:]]*) echo "!! an option value contains a control character (a newline?): $(printf '%q' "$1")" >&2; return 1 ;; esac
-    local s="${1//\\/\\\\}"
+    case "$2" in *[[:cntrl:]]*) echo "!! $1 contains a control character (a newline or a tab?) - remove it. The value is not shown here, it may hold a secret." >&2; return 1 ;; esac
+    local s="${2//\\/\\\\}"
     printf '%s' "${s//\"/\\\"}"
 }
-# redact <url>: the URL with a user:password@ part and the query string
-# (where an api_key= or token= would be) masked, for the log. The add-on's log
-# is in the journal, and with this add-on in Loki as well.
-redact() { printf '%s' "$1" | sed -E -e 's#^([A-Za-z][A-Za-z0-9+.-]*://)[^/@]*@#\1***@#' -e 's#\?.*#?***#'; }
+# redact <url>: the URL with a user:password@ part and everything from the
+# query string or fragment on (where an api_key= or token= would be) masked,
+# for the log. The add-on's log is in the journal, and with this add-on in Loki
+# as well. Only for a URL check_url accepted; a refused one is not shown at all.
+redact() { printf '%s' "$1" | sed -E -e 's|[?#].*|?***|' -e 's#^([A-Za-z][A-Za-z0-9+.-]*://).*@#\1***@#'; }
+# check_url <option> <url>: http(s)://, a host, and a port that is a number, or
+# the add-on stops. `alloy validate` accepts "https://" as an endpoint and
+# prints a URL it cannot parse in full, so both are caught here, without the
+# value: it may hold a password.
+check_url() {
+    local url_re='^[Hh][Tt][Tt][Pp][Ss]?://([A-Za-z0-9._~:!$&()*+,;=%@'\''-]*@)?(\[[^]/?#@]+\]|[^][/?#:@[:space:]]+)(:[0-9]*)?([/?#].*)?$'
+    local bad_escape_re='^[^?#]*%([^0-9A-Fa-f]|[0-9A-Fa-f][^0-9A-Fa-f]|[0-9A-Fa-f]?$)'
+    [[ "$2" =~ ${url_re} ]] && ! [[ "$2" =~ ${bad_escape_re} ]] && return 0
+    echo "!! $1 is not a usable URL: it needs http:// or https://, a host, and if a port then a number, e.g. http://192.168.1.45:3100/path (special characters in a password, such as / ? # %, must be percent-encoded). The value is not shown here, it may hold a secret."
+    exit 1
+}
 # cleartext_creds <url> <auth-kind>: warn when credentials go to an http:// URL.
 cleartext_creds() {
     local userinfo=""
@@ -135,8 +148,10 @@ finish() {
 # other option is ignored in this mode, and the file says so.
 RAW_CONFIG=$(opt '.raw_config // false')
 if [ "${RAW_CONFIG}" = "true" ]; then
-    if [ -z "${ADDITIONAL_CONFIG}" ] || [ "${ADDITIONAL_CONFIG}" = "null" ]; then
-        echo "!! raw_config is on but additional_config is empty - there is nothing to run."
+    # Blank lines and // comments run nothing either: Alloy would start, report
+    # ready and ship nothing.
+    if [ "${ADDITIONAL_CONFIG}" = "null" ] || ! grep -qvE '^[[:space:]]*(//.*)?$' <<< "${ADDITIONAL_CONFIG}"; then
+        echo "!! raw_config is on but additional_config is empty (or only comments) - there is nothing to run."
         exit 1
     fi
     echo "-----------------------------------------------------------"
@@ -200,6 +215,7 @@ if [ -z "${LOKI_URL}" ]; then
     echo "!! loki_url is not set - give the push URL of your Grafana Loki, e.g. http://192.168.1.45:3100/loki/api/v1/push"
     exit 1
 fi
+check_url loki_url "${LOKI_URL}"
 loki_host=$(printf '%s' "${LOKI_URL}" | sed -E 's#^[A-Za-z][A-Za-z0-9+.-]*://([^/@]*@)?(\[[^]/]*\]|[^]/:]*).*#\2#')
 # A guard rail against the common mistake, not a boundary: every name and
 # literal that is this container's own loopback (RFC 6761 reserves all of
@@ -234,7 +250,7 @@ loki_auth_kind="none"
 if [ -n "${LOKI_USERNAME}" ]; then
     (umask 077; printf '%s' "${LOKI_PASSWORD}" > "${LOKI_PASSWORD_FILE}")
     loki_auth="    basic_auth {
-      username      = \"$(alloy_str "${LOKI_USERNAME}")\"
+      username      = \"$(alloy_str loki_username "${LOKI_USERNAME}")\"
       password_file = \"${LOKI_PASSWORD_FILE}\"
     }"
     loki_auth_kind="basic"
@@ -251,32 +267,38 @@ else
 fi
 if [ -n "${LOKI_TENANT_ID}" ]; then
     loki_auth="${loki_auth}
-    tenant_id = \"$(alloy_str "${LOKI_TENANT_ID}")\""
+    tenant_id = \"$(alloy_str loki_tenant_id "${LOKI_TENANT_ID}")\""
 fi
 
 # loki_max_retries: how often a failed push is retried before its batch is
-# dropped. 0 = until it succeeds, this add-on's default; Alloy's own is 10,
-# about 8.5 to 13.5 minutes of backoff. The source is the journal, which keeps
-# every line until it is read: while a push retries, Alloy's queue fills and
-# the journal reader waits on it, so a Loki outage delays lines instead of
-# losing them. Only the in-memory part (one batch plus the queue) is lost if
-# Alloy restarts during an outage. Non-retryable answers (a 4xx other than
-# 429) drop their batch whatever this is set to.
+# dropped. 0 = until it succeeds, this add-on's default; 10 is about 8.5 to
+# 13.5 minutes of backoff. The source is the journal, which holds the lines
+# until journald's own size limit rotates them out: while a push retries,
+# Alloy's queue fills and the journal reader waits on it, so a Loki outage
+# delays lines instead of losing them. The in-memory part (one batch plus the
+# queue) is lost if Alloy restarts during an outage. Non-retryable answers (a
+# 4xx other than 429) drop their batch whatever this is set to.
+#
+# Alloy's max_backoff_retries counts ATTEMPTS, the first push included: its
+# send loop (dskit backoff) pushes, counts one, and stops when the count has
+# reached the limit, so 1 there never retries. Hence the + 1 below.
 LOKI_MAX_RETRIES=$(opt '.loki_max_retries // 0')
-if ! [[ "${LOKI_MAX_RETRIES}" =~ ^[0-9]+$ ]]; then
-    echo "!! loki_max_retries must be a whole number of retries (0 = until it succeeds), not '${LOKI_MAX_RETRIES}'"
+if ! [[ "${LOKI_MAX_RETRIES}" =~ ^[0-9]{1,9}$ ]]; then
+    echo "!! loki_max_retries must be a whole number of retries below 1000000000 (0 = until it succeeds), not '${LOKI_MAX_RETRIES}'"
     exit 1
 fi
 if [ "${LOKI_MAX_RETRIES}" = "0" ]; then
+    loki_max_attempts=0
     loki_retries_desc="until it succeeds"
 else
+    loki_max_attempts=$(( 10#${LOKI_MAX_RETRIES} + 1 ))
     loki_retries_desc="${LOKI_MAX_RETRIES} times, then the batch is dropped"
 fi
 
 # Every option that lands inside an Alloy string, escaped once, here.
-LOKI_URL_S=$(alloy_str "${LOKI_URL}")
-JOB_S=$(alloy_str "${JOB}")
-HOST_LABEL_S=$(alloy_str "${HOST_LABEL}")
+LOKI_URL_S=$(alloy_str loki_url "${LOKI_URL}")
+JOB_S=$(alloy_str job "${JOB}")
+HOST_LABEL_S=$(alloy_str host_label "${HOST_LABEL}")
 
 echo "-----------------------------------------------------------"
 echo " Grafana Alloy for Home Assistant (${VARIANT})"
@@ -358,9 +380,16 @@ cat >> "${CONFIG_FILE}" <<'EOF'
   // the extracted map for structured_metadata; every stage that reads text
   // (strip_ansi, multiline, level_from_message) reads the plain MESSAGE, as on
   // the non-JSON path. stage.multiline has no source and must see the MESSAGE.
+  //
+  // An entry without a MESSAGE must not get past this point: stage.output keeps
+  // the line it has when the field is missing, and that line is the whole entry
+  // as JSON, command line and all. So a missing MESSAGE becomes an empty one,
+  // and empty lines are dropped here, before multiline could append them to a
+  // record - as the journal source itself does on the non-JSON path.
   stage.json {
-    expressions = {
-      message           = "MESSAGE",
+    drop_malformed = true
+    expressions    = {
+      message           = "MESSAGE || ''",
       syslog_identifier = "SYSLOG_IDENTIFIER",
       container_name    = "CONTAINER_NAME",
       transport         = "_TRANSPORT",
@@ -369,6 +398,10 @@ cat >> "${CONFIG_FILE}" <<'EOF'
   }
   stage.output {
     source = "message"
+  }
+  stage.drop {
+    expression          = "^$"
+    drop_counter_reason = "no_message"
   }
 EOF
 fi
@@ -399,8 +432,10 @@ cat >> "${CONFIG_FILE}" <<EOF
   // Python traceback as an entry of its own. For these containers a line that
   // does not start a record (a timestamp, or Python's "--- Logging error ---")
   // is appended to the record before it, per stream, for up to 3 s.
+  // The first matcher keeps host lines out: they have no container_name, and a
+  // pattern that can match nothing (".*", "a|") would match them too.
   stage.match {
-    selector = "{container_name=~\\"${MULTILINE_CONTAINERS}\\"}"
+    selector = "{container_name=~\\".+\\", container_name=~\\"${MULTILINE_CONTAINERS}\\"}"
 
     stage.multiline {
       firstline     = "^(?:\\\\x1b\\\\[[0-9;]*m)?(?:\\\\d{4}-\\\\d{2}-\\\\d{2}[ T]\\\\d{2}:\\\\d{2}:\\\\d{2}|--- Logging error ---)"
@@ -439,13 +474,21 @@ cat >> "${CONFIG_FILE}" <<'EOF'
   // "INFO" its text mentions later. "disk info: low" is not a level. A logfmt
   // level=... beyond the head (a long ts= and caller= in front of it) is the
   // fallback when the head has none.
+  //
+  // Both read the first physical line only: in an entry multiline_containers
+  // joined, a level named in the traceback is not the level of the record.
   stage.match {
     selector = "{level=\"error\", container_name=~\".+\"}"
 
     stage.regex {
+      expression = "^(?P<first_line>[^\\n]*)"
+    }
+    stage.regex {
+      source     = "first_line"
       expression = "^(?:(?:[\\w./-]+: )?\\[?(?P<first_level>trace|debug|info|notice|warn|warning|error|fatal|critical)(?:\\]|:)(?:\\s|$)|.{0,80}?(?:(?:^|\\s)level=(?P<logfmt_level>(?i:trace|debug|info|warn|warning|error|fatal|critical))(?:\\s|$)|(?:^|[\\s\\[])(?P<bare_level>TRACE|DEBUG|INFO|WARN|WARNING|ERROR|FATAL|CRITICAL)(?:[\\s:\\]]|$)|\\[(?P<bracket_level>trace|debug|info|notice|warn|warning|error|fatal|crit|critical)\\]))"
     }
     stage.regex {
+      source     = "first_line"
       expression = "(?:^|\\s)level=(?P<late_level>(?i:trace|debug|info|warn|warning|error|fatal|critical))(?:\\s|$)"
     }
     // One alternative of the head regex matches, so at most one of its groups
@@ -501,7 +544,7 @@ cat >> "${CONFIG_FILE}" <<EOF
 loki.write "loki" {
   endpoint {
     url                 = "${LOKI_URL_S}"
-    max_backoff_retries = ${LOKI_MAX_RETRIES}
+    max_backoff_retries = ${loki_max_attempts}
 ${loki_auth}
   }
 }
@@ -541,9 +584,17 @@ if [ "${METRICS_ENABLED}" = "true" ] || [ "${SELF_METRICS}" = "true" ] || [ "${H
     # Typed str in the schema so the form can show it empty; the check the url
     # type would have done happens here instead.
     case "${METRICS_REMOTE_WRITE_URL}" in http://*|https://*) ;; *) echo "!! metrics_remote_write_url must start with http:// or https://"; exit 1 ;; esac
-    INSTANCE_S=$(alloy_str "${INSTANCE}")
-    METRICS_REMOTE_WRITE_URL_S=$(alloy_str "${METRICS_REMOTE_WRITE_URL}")
-    RW_USER_S=$(alloy_str "${RW_USER}")
+    check_url metrics_remote_write_url "${METRICS_REMOTE_WRITE_URL}"
+    if [ -n "${RW_PASSWORD}" ] && [ -z "${RW_USER}" ]; then
+        echo "!! metrics_remote_write_password is set without metrics_remote_write_user - basic auth needs both."
+        exit 1
+    fi
+    # In a relabel rule's replacement, $1 or ${name} is a capture group and $$ a
+    # literal dollar sign; in a target's label (the metrics scrape) it is text.
+    INSTANCE_S=$(alloy_str metrics_instance "${INSTANCE}")
+    INSTANCE_REPL="${INSTANCE_S//\$/\$\$}"
+    METRICS_REMOTE_WRITE_URL_S=$(alloy_str metrics_remote_write_url "${METRICS_REMOTE_WRITE_URL}")
+    RW_USER_S=$(alloy_str metrics_remote_write_user "${RW_USER}")
     # Hosted Prometheus (Grafana Cloud and the like) wants basic auth on the
     # remote_write. Rendered only when a user is set.
     rw_auth=""
@@ -580,23 +631,24 @@ if [ "${METRICS_ENABLED}" = "true" ]; then
     METRICS_TOKEN=$(opt '.metrics_token // ""')
     METRICS_INTERVAL=$(optd metrics_interval 60s)
     METRICS_JOB=$(optd metrics_job homeassistant)
+    case "${METRICS_URL}" in http://*|https://*) ;; *) echo "!! metrics_url must start with http:// or https://"; exit 1 ;; esac
     # Split the URL into what prometheus.scrape wants: scheme, host:port, path.
     scheme="${METRICS_URL%%://*}"
     rest="${METRICS_URL#*://}"
     hostport="${rest%%/*}"
     path="/${rest#*/}"; [ "${path}" = "/${rest}" ] && path="/metrics"
-    case "${scheme}" in http|https) ;; *) echo "!! metrics_url must start with http:// or https://"; exit 1 ;; esac
     # metrics_path takes a path only: Prometheus puts it into the request URL
     # as a path, so a "?format=..." would go out escaped (%3F) and answer 404.
-    case "${rest}" in *\?*|*\#*) echo "!! metrics_url must not carry a query string or fragment (? or #) - this add-on scrapes the path alone: '$(redact "${METRICS_URL}")'"; exit 1 ;; esac
+    case "${rest}" in *\?*|*\#*) echo "!! metrics_url must not carry a query string or fragment (? or #) - this add-on scrapes the path alone"; exit 1 ;; esac
     # The scrape has no basic auth: a user:password@ would only end up in the
     # target address, in clear in the generated config and the debug UI.
     case "${hostport}" in *@*) echo "!! metrics_url must not carry user:password@ - put a bearer token in metrics_token instead"; exit 1 ;; esac
+    check_url metrics_url "${METRICS_URL}"
     duration metrics_interval "${METRICS_INTERVAL}"
     METRICS_TIMEOUT=$(timeout_for "${METRICS_INTERVAL}")
-    HOSTPORT_S=$(alloy_str "${hostport}")
-    PATH_S=$(alloy_str "${path}")
-    METRICS_JOB_S=$(alloy_str "${METRICS_JOB}")
+    HOSTPORT_S=$(alloy_str metrics_url "${hostport}")
+    PATH_S=$(alloy_str metrics_url "${path}")
+    METRICS_JOB_S=$(alloy_str metrics_job "${METRICS_JOB}")
     auth=""
     if [ -n "${METRICS_TOKEN}" ] && [ "${METRICS_TOKEN}" != "null" ]; then
         # printf, not echo: a trailing newline would go out as "Bearer xxx\n".
@@ -652,7 +704,7 @@ discovery.relabel "self" {
   }
   rule {
     target_label = "instance"
-    replacement  = "${INSTANCE_S}"
+    replacement  = "${INSTANCE_REPL}"
   }
 }
 
@@ -679,7 +731,7 @@ if [ "${HOST_METRICS}" = "true" ]; then
     HOST_JOB=$(optd host_metrics_job node)
     HOST_INTERVAL=$(optd host_metrics_interval 30s)
     duration host_metrics_interval "${HOST_INTERVAL}"
-    HOST_JOB_S=$(alloy_str "${HOST_JOB}")
+    HOST_JOB_S=$(alloy_str host_metrics_job "${HOST_JOB}")
     echo " host metrics: every ${HOST_INTERVAL} as job ${HOST_JOB}"
     cat >> "${CONFIG_FILE}" <<EOF
 
@@ -697,11 +749,11 @@ discovery.relabel "host" {
   targets = prometheus.exporter.unix.host.targets
   rule {
     target_label = "job"
-    replacement  = "${HOST_JOB_S}"
+    replacement  = "${HOST_JOB_S//\$/\$\$}"
   }
   rule {
     target_label = "instance"
-    replacement  = "${INSTANCE_S}"
+    replacement  = "${INSTANCE_REPL}"
   }
 }
 

@@ -31,9 +31,11 @@ configuration:
     name: Grafana Loki push retries
     description: >-
       How often a failed push is retried before its lines are dropped. 0
-      (default) retries until it succeeds: the journal keeps every line, so a
-      Loki outage only delays them. Grafana Alloy's own default is 10, about
-      8.5 to 13.5 minutes.
+      (default) retries until it succeeds: the journal holds the lines
+      meanwhile, so a Loki outage delays them, as long as it ends before the
+      journal rotates them out. 10 gives up after about 8.5 to 13.5 minutes.
+      Rate limiting (429) is retried too; other 4xx answers, such as a wrong
+      password, drop the lines at once.
   log_level:
     name: Grafana Alloy log level
     description: >-

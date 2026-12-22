@@ -16,7 +16,8 @@
 #      opens it to the container's address)
 #   3. with OPINIONATED options (custom job, more labels, structured metadata,
 #      level_from_message): the config validates under the profile and the line
-#      arrives under the custom job with the extra labels present
+#      arrives under the custom job with the extra labels present; a journal
+#      entry without a MESSAGE is dropped, not shipped whole as JSON
 #   5-6. metrics (and host metrics for alloy-host) reach a real Prometheus;
 #      host_metrics: false renders no exporter
 #   7. basic auth, a bearer token and a tenant reach a Loki that checks them
@@ -24,15 +25,18 @@
 #      multiline_containers regex are refused with a reason; a job with
 #      quotes and backslashes ships as that exact label; a password in the
 #      URL is masked in the log, its query string too; a metrics_url with
-#      user:password@ is refused
+#      user:password@ is refused, and a URL refused for any reason is not shown
 #   9. host_label: the line carries a static host label and no hostname
 #  10. strip_ansi: colour codes are gone from the stored line, and the level
 #      token behind one is still found
 #  11. multiline_containers: a Python traceback written line by line arrives as
-#      one entry with the header's level, on the JSON and the plain path
+#      one entry with the header's level, on the JSON and the plain path; with
+#      the pattern .* host lines stay apart, and a level named in the traceback
+#      does not become the record's
 #  12. a Loki outage: with the default loki_max_retries (0) a line written
 #      while Loki is down arrives after it returns and nothing is dropped;
-#      with loki_max_retries 1 the batch is dropped
+#      with loki_max_retries 1 a batch is sent exactly twice, then dropped;
+#      a 429 is retried
 #  13. a single Alloy crash is restarted in place; three within 60 s stop the
 #      container with 128 + the signal as its exit code
 #   5. (also) self_metrics: Alloy's own series reach Prometheus as job=alloy
@@ -69,14 +73,20 @@ RUN_ID="${GITHUB_RUN_ID:-local}"
 marker() { printf '%s-%s-%s' "$1" "$RUN_ID" "$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')"; }
 
 say() { printf '\n== %s\n' "$*"; }
+# aa_events: the kernel's AppArmor events for the profile since this script
+# started - not "the last 15 minutes", which a slow run outlives. Fails when
+# the journal cannot be read: no answer is not "no denials".
+AA_SINCE="@$(date +%s)"
 aa_events() {
   [ -n "$LOCAL" ] && return 0
-  sudo journalctl -k --since "-15min" -o cat | grep -E 'apparmor="(DENIED|ALLOWED|AUDIT)"' | grep -E "$CI_PROFILE|alloy_bin" || true
+  local log
+  log=$(sudo journalctl -k --since "$AA_SINCE" -o cat) || { echo "cannot read the kernel journal"; return 1; }
+  printf '%s\n' "$log" | grep -E 'apparmor="(DENIED|ALLOWED|AUDIT)"' | grep -E "$CI_PROFILE|alloy_bin" || true
 }
 fail() {
   printf '\n!! %s\n' "$*"
   printf -- '-- container log (tail) --\n'; docker logs "$NAME" 2>&1 | tail -40 || true
-  printf -- '-- apparmor events for the profile --\n'; aa_events
+  printf -- '-- apparmor events for the profile --\n'; aa_events || true
   printf -- '-- docker security --\n'; docker info --format '{{json .SecurityOptions}}' 2>/dev/null || true
   exit 1
 }
@@ -297,7 +307,8 @@ LOKI_TENANT="e2e-tenant"
 $PY .github/scripts/loki-auth-proxy.py "$PROXY_PORT" "$LOKI_QUERY" "$LOKI_TENANT" \
   "Basic $(printf '%s:%s' "$LOKI_USER" "$LOKI_PASS" | base64 -w0)" "Bearer $LOKI_TOKEN" 2>/tmp/proxy.log &
 PROXY_PID=$!
-cleanup() { docker rm -f "$NAME" e2e-prom >/dev/null 2>&1 || true; kill "$STUB_PID" "$PROXY_PID" >/dev/null 2>&1 || true; }
+RETRY_PID=""
+cleanup() { docker rm -f "$NAME" e2e-prom >/dev/null 2>&1 || true; kill "$STUB_PID" "$PROXY_PID" ${RETRY_PID:+"$RETRY_PID"} >/dev/null 2>&1 || true; }
 trap cleanup EXIT
 for _ in $(seq 1 30); do curl -sf "http://localhost:$PROM_PORT/-/ready" >/dev/null && break; sleep 2; done
 curl -sf "http://localhost:$PROM_PORT/-/ready" >/dev/null || fail "Prometheus never became ready"
@@ -447,6 +458,16 @@ if [ -z "$LOCAL" ]; then
   probe_level info    "time=2026-01-01T00:00:00.000+01:00 level=INFO msg=slog form"
   probe_level warning "2026/01/01 00:00:00 [warn] 12#12: nginx form"
   probe_level warning "ts=2026-01-01T00:00:00.123456789Z caller=internal/component/some/long/path/to/file.go:123 component=e2e level=warn msg=late"
+  # An entry without a MESSAGE (journald allows it) must not arrive as the JSON
+  # of all its fields. The probe written after it proves the pipeline got past.
+  nomsg="$(marker nomsg)"
+  printf '%s' "$nomsg" > /tmp/ci-nomsg.txt
+  sudo python3 -c 'from systemd import journal; journal.sendv("PRIORITY=3", "SYSLOG_IDENTIFIER=ci-probe", "E2E_FIELD=" + open("/tmp/ci-nomsg.txt").read())'
+  probe e2e-custom "$(marker ci-probe-after-nomsg)"
+  nq=$(curl -sfG "$LOKI_QUERY/loki/api/v1/query_range" --data-urlencode "query={job=\"e2e-custom\"} |= \"$nomsg\"" \
+        --data-urlencode "start=$(( $(date +%s) - 900 ))000000000" --data-urlencode "limit=5") || fail "cannot query Loki for the entry without a MESSAGE"
+  case "$nq" in *"$nomsg"*) fail "a journal entry without a MESSAGE was shipped as JSON: $(printf '%s' "$nq" | head -c 600)" ;; esac
+  echo "a journal entry without a MESSAGE is dropped"
 fi
 
 say "3b. level_from_message on the plain (non-JSON) path"
@@ -608,6 +629,19 @@ case "$(docker logs "$NAME" 2>&1)" in *"://***@"*"?***"*) : ;; *) fail "the URL 
 echo "password and query string in the URL masked in the log"
 expect_refusal "{\"loki_url\":\"$LOKI_PUSH\",\"metrics_enabled\":true,\"metrics_url\":\"http://u:p@host.docker.internal:9/metrics\",\"metrics_remote_write_url\":\"http://host.docker.internal:9/api/v1/write\"}" "must not carry user:password@"
 expect_refusal "{\"loki_url\":\"$LOKI_PUSH\",\"loki_username\":\"u\",\"loki_bearer_token\":\"t\"}" "one or the other"
+# A refused URL is named, never shown: it may be the password that broke it.
+refuse_unseen() {
+  expect_refusal "$1" "$2"
+  case "$(docker logs "$NAME" 2>&1)" in *"$SECRET"*) fail "a refused URL is in the add-on log: $1" ;; esac
+}
+RWOK="http://host.docker.internal:9/api/v1/write"
+refuse_unseen "{\"loki_url\":\"http://e2e:$SECRET/x@host.docker.internal:3100/\"}" "loki_url is not a usable URL"
+refuse_unseen "{\"loki_url\":\"$LOKI_PUSH\",\"self_metrics\":true,\"metrics_remote_write_url\":\"$RWOK?token=$SECRET\\t\"}" "metrics_remote_write_url contains a control character"
+refuse_unseen "{\"loki_url\":\"$LOKI_PUSH\",\"metrics_enabled\":true,\"metrics_url\":\"http://host.docker.internal:9/metrics#$SECRET\",\"metrics_remote_write_url\":\"$RWOK\"}" "query string or fragment"
+expect_refusal "{\"loki_url\":\"$LOKI_PUSH\",\"metrics_enabled\":true,\"metrics_url\":\"https:///metrics\",\"metrics_remote_write_url\":\"$RWOK\"}" "metrics_url is not a usable URL"
+expect_refusal "{\"loki_url\":\"$LOKI_PUSH\",\"self_metrics\":true,\"metrics_remote_write_url\":\"https://\"}" "metrics_remote_write_url is not a usable URL"
+expect_refusal "{\"loki_url\":\"$LOKI_PUSH\",\"self_metrics\":true,\"metrics_remote_write_url\":\"$RWOK\",\"metrics_remote_write_password\":\"p\"}" "basic auth needs both"
+expect_refusal "{\"loki_url\":\"$LOKI_PUSH\",\"raw_config\":true,\"additional_config\":\" \\n// only a comment\\n\"}" "nothing to run"
 # Regexes `alloy validate` would pass and Alloy would then fail to build.
 expect_refusal "{\"loki_url\":\"$LOKI_PUSH\",\"multiline_containers\":\"x|y)\"}" "not a valid regex"
 expect_refusal "{\"loki_url\":\"$LOKI_PUSH\",\"multiline_containers\":\"a++\"}" "stacked quantifier"
@@ -709,6 +743,38 @@ assert labels.get("level")=="warning", "level %r, expected warning (from the hea
 ' "$mt" || fail "multiline (structured_metadata=$SM): $(printf '%s' "$mq" | head -c 800)"
     echo "structured_metadata=$SM: traceback joined into one entry, level from the header"
   done
+  # .* can match an empty container name too, and host lines have none: they
+  # must stay apart. And a header without a level keeps "error", whatever level
+  # its traceback mentions.
+  start_addon "{\"loki_url\":\"$LOKI_PUSH\",\"job\":\"e2e-multi-any\",\"level_from_message\":true,\"multiline_containers\":\".*\"}"
+  mt="$(marker mla)"
+  printf '%s' "$mt" > /tmp/ci-multi.txt
+  sudo python3 - /tmp/ci-multi.txt <<'PY'
+import sys
+from systemd import journal
+mt = open(sys.argv[1]).read()
+for who in ({}, {"CONTAINER_NAME": "e2e-python"}):
+    kind = "ctr" if who else "host"
+    journal.send(f"2026-01-01 00:00:00.000 request failed {mt}-{kind}", PRIORITY=3, SYSLOG_IDENTIFIER="ci-probe", **who)
+    journal.send(f"ValueError: level=debug in response {mt}-{kind}-tail", PRIORITY=3, SYSLOG_IDENTIFIER="ci-probe", **who)
+PY
+  mq=""
+  for _ in $(seq 1 24); do
+    sleep 5
+    mq=$(curl -sG "$LOKI_QUERY/loki/api/v1/query_range" \
+          --data-urlencode "query={job=\"e2e-multi-any\"} |= \"$mt\"" \
+          --data-urlencode "start=$(( $(date +%s) - 900 ))000000000" \
+          --data-urlencode "end=$(( $(date +%s) + 60 ))000000000" --data-urlencode "limit=10")
+    case "$mq" in *"$mt-ctr-tail"*) case "$mq" in *"$mt-host-tail"*) break ;; esac ;; esac
+  done
+  printf '%s' "$mq" | python3 -c '
+import json,sys
+mt=sys.argv[1]
+r=json.load(sys.stdin)["data"]["result"]
+got=sorted((v[1].count("\n")+1, s["stream"].get("level"), "ctr" if mt+"-ctr" in v[1] else "host") for s in r for v in s["values"])
+assert got==[(1,"error","host"),(1,"error","host"),(2,"error","ctr")], got
+' "$mt" || fail "multiline_containers .*: $(printf '%s' "$mq" | head -c 800)"
+  echo "pattern .*: container lines joined, host lines apart, level not taken from the traceback"
 else
   echo "skipped (E2E_LOCAL: needs the host journal)"
 fi
@@ -726,7 +792,7 @@ if [ -z "$LOCAL" ]; then
   # retries; nothing may be dropped, and the line arrives once Loki is back
   # (the next attempt can be a minute or two later: backoff).
   start_addon "{\"loki_url\":\"$LOKI_PUSH\",\"job\":\"e2e-outage\"}"
-  docker exec "$NAME" grep -q 'max_backoff_retries = 0' /etc/alloy/config.alloy || fail "the default loki_max_retries is not 0"
+  docker exec "$NAME" grep -q 'max_backoff_retries = 0$' /etc/alloy/config.alloy || fail "the default loki_max_retries is not 0"
   docker stop "$LOKI_CTR" >/dev/null
   t="$(marker ci-probe-outage)"
   write_probe "$t"
@@ -736,18 +802,37 @@ if [ -z "$LOCAL" ]; then
   wait_line e2e-outage "$t" 60
   echo "45 s Loki outage: the line arrived after Loki came back, nothing dropped"
 
-  # loki_max_retries 1: the batch is gone within seconds, and Alloy says so.
-  start_addon "{\"loki_url\":\"$LOKI_PUSH\",\"job\":\"e2e-drop\",\"loki_max_retries\":1}"
-  docker stop "$LOKI_CTR" >/dev/null
-  write_probe "$(marker ci-probe-drop)"
-  dropped=""
-  for _ in $(seq 1 30); do
-    case "$(docker logs "$NAME" 2>&1)" in *"dropping data"*) dropped=1; break ;; esac
-    sleep 2
-  done
-  loki_back
-  [ -n "$dropped" ] || fail "loki_max_retries 1: no batch was dropped during the outage"
-  echo "loki_max_retries 1: the batch was dropped after one retry"
+  # loki_max_retries 1 is one push and one retry, counted by a stub Loki:
+  # with every attempt failing the batch is dropped after the second, and with
+  # only the first one failing - a 429, which is retried like a 5xx - it is not.
+  RETRY_PORT=9113
+  RETRY_PUSH="http://host.docker.internal:$RETRY_PORT/loki/api/v1/push"
+  # retry_run <status> <failures> <text>: run against the stub until <text> is
+  # in its log or Alloy's; the most attempts at one batch goes into $attempts.
+  retry_run() {
+    $PY .github/scripts/loki-retry-stub.py "$RETRY_PORT" "$1" "$2" 2>/tmp/retry.log &
+    RETRY_PID=$!
+    start_addon "{\"loki_url\":\"$RETRY_PUSH\",\"job\":\"e2e-retry\",\"loki_max_retries\":1}"
+    write_probe "$(marker ci-probe-retry)"
+    local hit=""
+    for _ in $(seq 1 30); do
+      case "$(docker logs "$NAME" 2>&1; cat /tmp/retry.log)" in *"$3"*) hit=1; break ;; esac
+      sleep 2
+    done
+    # Read before the stub goes away: without it every batch would be dropped.
+    dropped=""
+    case "$(docker logs "$NAME" 2>&1)" in *"dropping data"*) dropped=1 ;; esac
+    attempts=$(sed -n 's/^stub: attempt \([0-9]*\) .*/\1/p' /tmp/retry.log | sort -n | tail -1)
+    docker rm -f "$NAME" >/dev/null
+    kill "$RETRY_PID"; wait "$RETRY_PID" 2>/dev/null || true
+    RETRY_PID=""
+    [ -n "$hit" ] || { tail -20 /tmp/retry.log; fail "loki_max_retries 1, status $1: never saw '$3'"; }
+  }
+  retry_run 503 1000 "dropping data"
+  [ "$attempts" = "2" ] || { tail -20 /tmp/retry.log; fail "loki_max_retries 1: a batch was sent $attempts times, expected 2"; }
+  retry_run 429 1 "attempt 2 "
+  [ "$attempts" = "2" ] && [ -z "$dropped" ] || { tail -20 /tmp/retry.log; fail "loki_max_retries 1: a 429 was not retried (attempts $attempts, dropped ${dropped:-no})"; }
+  echo "loki_max_retries 1: one retry, then the batch is dropped; a 429 is retried"
 else
   echo "skipped (E2E_LOCAL: needs the CI Loki container)"
 fi
@@ -796,12 +881,8 @@ say "4. Zero AppArmor denials for the profile"
 if [ -n "$LOCAL" ]; then
   echo "skipped (E2E_LOCAL)"
 else
-  # Not `aa_events | grep -q`: under pipefail a match that ends grep early
-  # sends the producer SIGPIPE, the pipeline fails, and the denial is missed.
-  # shellcheck disable=SC2143
-  if [ -n "$(aa_events | grep -E 'DENIED|ALLOWED')" ]; then
-    fail "the profile denied (or would have denied) something - add it to apparmor.txt"
-  fi
+  events=$(aa_events) || fail "$events - whether the profile denied anything is unknown"
+  case "$events" in *DENIED*|*ALLOWED*) fail "the profile denied (or would have denied) something - add it to apparmor.txt" ;; esac
   echo "none"
 fi
 
