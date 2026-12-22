@@ -73,11 +73,17 @@ jobs:
           fi
 
       # Fails closed: a registry that cannot be asked is a failed job, never
-      # "not published, go ahead" - that is how a tag gets overwritten.
+      # "not published, go ahead" - that is how a tag gets overwritten. A denied
+      # package (exit 3) is one that does not exist yet or is private, and the
+      # registry does not say which. For the first release of a new add-on, set
+      # the repository variable FIRST_RELEASE to its directory name; afterwards
+      # make the package public (GHCR creates it private) and clear the variable.
       - name: Publish only a version that is not published yet
         id: published
         env:
           PUBLISH: ${{ inputs.publish }}
+          APP: ${{ inputs.app }}
+          FIRST_RELEASE: ${{ vars.FIRST_RELEASE }}
           IMAGE: ${{ steps.normalize.outputs.registry_prefix }}/${{ steps.normalize.outputs.image_name }}
           VERSION: ${{ steps.normalize.outputs.version }}
         run: |
@@ -85,11 +91,13 @@ jobs:
             echo "publish=false" >> "$GITHUB_OUTPUT"; exit 0
           fi
           rc=0; bash .github/scripts/tag-published.sh "$IMAGE" "$VERSION" || rc=$?
+          if [[ "$rc" == 3 && "$FIRST_RELEASE" == "$APP" ]]; then rc=1; fi
           case "$rc" in
             0) echo "::notice::$IMAGE:$VERSION is already published; published tags never change, so nothing is pushed"
                echo "publish=false" >> "$GITHUB_OUTPUT" ;;
             1) echo "$IMAGE:$VERSION is new; publishing"
                echo "publish=true" >> "$GITHUB_OUTPUT" ;;
+            3) echo "::error::the registry denies access to $IMAGE: make the package public, or for a first release set the repository variable FIRST_RELEASE to $APP"; exit 1 ;;
             *) echo "::error::could not ask the registry whether $IMAGE:$VERSION exists"; exit 1 ;;
           esac
 
@@ -158,18 +166,22 @@ jobs:
         with:
           persist-credentials: false
 
-      # A variant built FROM the published base (alloy-host) is tested against
-      # THIS commit's base, not the published one: the gate then proves the
-      # combination that exists after the base publishes and Renovate bumps
-      # the variant's pin - otherwise a base fix could never pass the gate
-      # here, since the variant would still be running the old generator.
-      # The publish job builds the variant from its Dockerfile as committed,
-      # i.e. from the pinned published base; the bump PR re-gates that.
+      # A variant built FROM the published base (alloy-host) has two cases:
+      #   its pin is this commit's base version - Renovate's bump PR, and every
+      #     push that publishes the variant: test it as committed, on the pinned
+      #     published base, digest included. That is what hosts will pull.
+      #   the base here is ahead of the pin - a PR that changes the base: test
+      #     against THIS commit's base, the combination that exists after the
+      #     base publishes and Renovate bumps the pin. Otherwise a base fix
+      #     could never pass here, with the variant on the old generator.
       - name: Build the amd64 image on the runner
         env:
           APP: ${{ inputs.app }}
         run: |
-          if [[ "$APP" != "alloy" && -d alloy ]]; then
+          pinned=$(sed -n 's/^ARG BASE_IMAGE=[^:]*:\([0-9.]*\)@.*/\1/p' "$APP/Dockerfile")
+          base=$(sed -n 's/^version: "\(.*\)"$/\1/p' alloy/config.yaml)
+          if [[ "$APP" != "alloy" && "$pinned" != "$base" ]]; then
+            echo "::notice::$APP pins base ${pinned:-none}, this commit has $base: testing on this commit's base"
             docker buildx build --load -t base-under-test ./alloy
             docker buildx build --load --build-arg BASE_IMAGE=base-under-test -t addon-under-test "./$APP"
           else
@@ -211,4 +223,6 @@ jobs:
           image-tags: |
             ${{ needs.prepare.outputs.version }}
             latest
+          # Asked again right before the tag is written.
+          skip-existing: ${{ needs.prepare.outputs.version }}
           registry-prefix: ${{ needs.prepare.outputs.registry_prefix }}
