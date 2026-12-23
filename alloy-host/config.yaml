@@ -91,7 +91,7 @@ schema:
   loki_bearer_token: "password?"
   loki_tenant_id: "str?"
   # How often a failed push is retried before its batch is dropped; 0 = until
-  # it succeeds (the journal is the buffer). Alloy's own default is 10.
+  # it succeeds (the journal is the buffer, up to its size limit).
   loki_max_retries: "int(0,)"
   metrics_enabled: bool
   # Alloy's own metrics (job "alloy") through the same remote write.

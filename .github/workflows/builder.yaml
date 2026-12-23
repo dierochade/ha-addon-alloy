@@ -116,6 +116,14 @@ jobs:
       fail-fast: false
       matrix:
         app: ${{ fromJSON(needs.init.outputs.changed_apps) }}
+    # One publishing run per add-on at a time, from the "is this version
+    # published" question to the manifest: two merges a few minutes apart would
+    # otherwise both see a new version as unpublished and both push it. They
+    # queue in order (queue: max; the default cancels the one waiting). Pull
+    # requests publish nothing and run in parallel.
+    concurrency:
+      group: ${{ github.event_name == 'push' && format('publish-{0}', matrix.app) || format('pr-{0}-{1}', github.run_id, matrix.app) }}
+      queue: max
     uses: ./.github/workflows/build-app.yaml
     with:
       app: ${{ matrix.app }}

@@ -11,7 +11,7 @@ name: Alloy
 # every change to the image, the profile or the options needs a new revision
 # (the gate says which), and on a Renovate base image bump the revision bot
 # (.github/workflows/revision.yaml) writes it.
-version: "1.23.0.4"
+version: "1.23.0.5"
 slug: alloy
 description: >-
   Ship the Home Assistant OS systemd journal to Loki with Grafana Alloy.
@@ -102,7 +102,7 @@ schema:
   loki_bearer_token: "password?"
   loki_tenant_id: "str?"
   # How often a failed push is retried before its batch is dropped; 0 = until
-  # it succeeds (the journal is the buffer). Alloy's own default is 10.
+  # it succeeds (the journal is the buffer, up to its size limit).
   loki_max_retries: "int(0,)"
   # Optional metrics scrape (Home Assistant's /api/prometheus by default),
   # remote-written to a Prometheus. Nothing is read unless metrics_enabled.
