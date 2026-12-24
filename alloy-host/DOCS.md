@@ -23,7 +23,7 @@ All of the base add-on's options, with the same defaults ([its documentation](ht
 |---|---|---|
 | `host_metrics` | `true` | Collect and ship host metrics. **Requires `metrics_remote_write_url`**; the add-on refuses to start without one and says so |
 | `host_metrics_job` | `node` | The `job` label on the host metrics (the same name node_exporter dashboards expect) |
-| `host_metrics_interval` | `30s` | Scrape interval; the timeout is derived (half, at most 10s) |
+| `host_metrics_interval` | `30s` | Scrape interval, a whole number above zero with `s`, `m` or `h` (for example `15s` or `1m`); the timeout is derived (half, at most 10s) |
 
 Set `metrics_instance` to your Home Assistant's hostname - the add-on cannot see it, and without it the `instance` label is the container's id.
 

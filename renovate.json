@@ -1,6 +1,6 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "description": "Track what this add-on bundles: Grafana Alloy, the Home Assistant base image, the GitHub Actions and the Loki used in CI. CONTENT (Alloy, base image digest, CI Loki) automerges once the e2e gate is green - the gate genuinely vets those. The ACTIONS that build and publish are pinned by commit SHA and their bumps stay manual PRs: a compromised action can push a poisoned image under a good tag, and no e2e catches that. A merge publishes an image; Home Assistant installs it through the add-on's auto-update.",
+  "description": "Track what this add-on bundles: Grafana Alloy, the Home Assistant base image, the GitHub Actions and the Loki used in CI. CONTENT (Alloy, base image digest, CI Loki) automerges once the e2e gate is green - the gate genuinely vets those. The ACTIONS that build and publish are pinned by commit SHA and their bumps stay manual PRs: a compromised action can push a poisoned image under a good tag, and no e2e catches that. A merge publishes an image; Home Assistant installs it through the add-on's auto-update. AUTOMERGE runs on GitHub's native auto-merge (platformAutomerge, needs 'Allow auto-merge' in the repository settings): GitHub merges the moment the required 'CI OK' check of the main ruleset is green, instead of waiting for Renovate's next scheduled run after a rebase. Without that required check this would merge before CI finishes; without the setting Renovate falls back to merging in its own runs.",
   "extends": [
     "config:recommended",
     "helpers:pinGitHubActionDigests"
@@ -8,7 +8,9 @@
   "labels": [
     "dependencies"
   ],
-  "dependencyDashboard": true,
+  "dependencyDashboard": {
+    "enabled": true
+  },
   "platformAutomerge": false,
   "gitIgnoredAuthors": [
     "346504218+sporqist-alloy-release[bot]@users.noreply.github.com"
@@ -83,6 +85,18 @@
       "depNameTemplate": "ghcr.io/sporqist/ha-addon-alloy",
       "datasourceTemplate": "docker",
       "versioningTemplate": "loose"
+    },
+    {
+      "customType": "regex",
+      "description": "Images the CI scripts run, pinned by a '# renovate: datasource=<ds> depName=<name> [versioning=<v>]' comment directly above their NAME=\"<tag>[@sha256:<digest>]\" line (PROM_TAG in e2e.sh). Without a manager the comment does nothing. The digest is optional; autoReplaceStringTemplate rewrites the comment and the line together and keeps or adds the digest.",
+      "managerFilePatterns": [
+        "/^\\.github/scripts/.+\\.sh$/"
+      ],
+      "matchStrings": [
+        "# renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+)(?: versioning=(?<versioning>\\S+))?\\n(?<varName>[A-Z_]+)=\"(?<currentValue>[^\"@]+)(?:@(?<currentDigest>sha256:[a-f0-9]+))?\""
+      ],
+      "autoReplaceStringTemplate": "# renovate: datasource={{{datasource}}} depName={{{depName}}}{{#if versioning}} versioning={{{versioning}}}{{/if}}\n{{{varName}}}=\"{{{newValue}}}{{#if newDigest}}@{{{newDigest}}}{{/if}}\"",
+      "versioningTemplate": "{{#if versioning}}{{{versioning}}}{{else}}docker{{/if}}"
     }
   ],
   "packageRules": [
@@ -107,7 +121,7 @@
       ]
     },
     {
-      "description": "Base image tags look like trixie-2026.08.0: track the date part within the trixie line; automerges after the e2e gate rebuilds on it. The bump moves no version by itself; the revision bot (revision.yaml) adds the next add-on revision to the branch, which is what lets it publish and reach hosts.",
+      "description": "Base image tags look like trixie-2026.08.0: track the date part within the trixie line; automerges after the e2e gate rebuilds on it. The bump moves no version by itself; the revision bot (revision.yaml) adds the next add-on revision to the branch, which is what lets it publish and reach hosts. GHCR serves no release timestamps, so under Renovate's default minimumReleaseAgeBehaviour (timestamp-required) the 3-day hold never passes and every bump stays pending for good; timestamp-optional raises them, and the hold applies by itself once Renovate reads GHCR timestamps (renovatebot/renovate#39064).",
       "matchDatasources": [
         "docker"
       ],
@@ -117,6 +131,7 @@
       "versioning": "regex:^trixie-(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)$",
       "automerge": true,
       "minimumReleaseAge": "3 days",
+      "minimumReleaseAgeBehaviour": "timestamp-optional",
       "pinDigests": true
     },
     {
@@ -141,11 +156,23 @@
       "automerge": true
     },
     {
-      "description": "Actions (uses: lines, github-tags datasource) never automerge; Renovate proposes SHA bumps for a human to read. Docker images referenced in workflows are content and keep their own rules.",
+      "description": "The CI Prometheus (PROM_TAG in e2e.sh, the metrics target of the e2e gate) is content the gate exercises too: automerge. Pinned as tag@digest in the same line; the annotation manager writes both.",
+      "matchDatasources": [
+        "docker"
+      ],
+      "matchPackageNames": [
+        "prom/prometheus"
+      ],
+      "pinDigests": true,
+      "automerge": true
+    },
+    {
+      "description": "Actions (uses: lines, github-tags datasource) never automerge; Renovate proposes SHA bumps for a human to read, 7 days after release - a compromised release is usually found within days, and an action runs with the workflow's credentials once its PR exists. Docker images referenced in workflows are content and keep their own rules.",
       "matchManagers": [
         "github-actions"
       ],
       "automerge": false,
+      "minimumReleaseAge": "7 days",
       "matchDatasources": [
         "github-tags"
       ]

@@ -25,6 +25,13 @@ on:
     branches:
       - main
     types: [opened, synchronize, reopened]
+    # Only a change to an add-on directory can need a revision. A pull request
+    # that touches nothing there - an action bump, above all one of
+    # create-github-app-token itself - never starts this job, so a proposed
+    # action version does not run with the release app's key before review.
+    paths:
+      - "alloy/**"
+      - "alloy-host/**"
 
 permissions:
   contents: read
@@ -51,7 +58,7 @@ jobs:
 
       - name: Get a token for the release app
         id: app
-        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           client-id: ${{ secrets.RELEASE_APP_CLIENT_ID }}
           private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}

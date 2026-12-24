@@ -1,55 +1,77 @@
-# Alloy - a Home Assistant add-on
+# Alloy - Home Assistant apps for Grafana Loki
 
-Ship Home Assistant OS logs to [Grafana Loki](https://grafana.com/oss/loki/) using [Grafana Alloy](https://grafana.com/docs/alloy/latest/) — the modern replacement for the deprecated Promtail add-on.
+Ship the Home Assistant OS systemd journal to [Grafana Loki](https://grafana.com/oss/loki/) with [Grafana Alloy](https://grafana.com/docs/alloy/latest/), and optionally metrics to Prometheus. A replacement for the deprecated Promtail add-on, which cannot read the journal of HAOS 11 and later.
 
-## Why?
+> **Written with AI assistance.** Most of this code was written with Claude Code, here and in dierochade's fork. Read the code before you rely on it. Every release has to pass an automated test gate first (see *Build and updates* below).
 
-The official Promtail add-on (v2.2.0) bundles Promtail 2.6.1, which cannot read the compact journal format introduced in systemd 252+ (HAOS 11+). This means **Promtail silently fails to ship logs on modern HAOS installations**.
+## Which app?
 
-Grafana Alloy is the official successor to Promtail, Grafana Agent, and Grafana Agent Flow. It uses a component-based pipeline architecture and has native systemd journal support that works with all journal formats.
+Install only **one** of these, never both:
+
+- **Alloy** - for most users. Ships the Home Assistant logs to Loki. Can also send Home Assistant's Prometheus metrics.
+- **Alloy (host metrics)** - if you also want metrics of the Home Assistant machine itself in Prometheus: CPU, memory, load, disk I/O, filesystem usage, memory pressure, temperatures. Needs a Prometheus remote-write endpoint. Everything else is the same as **Alloy**.
 
 ## Installation
 
-1. Open **Settings** > **Add-ons** > **Add-on Store**
-2. Click the overflow menu (three dots, top-right) > **Repositories**
-3. Paste: `https://github.com/sporqist/ha-addon-alloy`
-4. Click **Add** > **Close**
-5. Find **Alloy** (or **Alloy (host metrics)**) in the store and click **Install**
+1. Open **Settings** > **Apps** > **Install app**
+2. Select **Menu** > **Repositories** > **Add**
+3. Enter `https://github.com/sporqist/ha-addon-alloy` and select **Add**
+4. Install **Alloy** or **Alloy (host metrics)**
+5. Set `loki_url` (**Alloy (host metrics)** also needs `metrics_remote_write_url`, or `host_metrics: false`), start the app, and turn on **Watchdog** on its Info tab
+
+Switching from another Alloy app: install this one, copy the options over (⋮ > **Edit in YAML**), stop the old one, start this one.
 
 ## Configuration
 
-Set `loki_url` to your Grafana Loki push endpoint:
+The only required option of **Alloy** is your Loki push endpoint:
 
 ```yaml
-loki_url: "http://192.168.1.45:3100/loki/api/v1/push"
-log_level: info
+loki_url: "http://xxx.xxx.xxx.xxx:3100/loki/api/v1/push"
 ```
 
-A Loki that needs authentication (Grafana Cloud, a reverse proxy, a multi-tenant setup) takes `loki_username`/`loki_password`, `loki_bearer_token` or `loki_tenant_id`. Every option is described in [DOCS.md](alloy/DOCS.md).
+**Alloy (host metrics)** ships host metrics by default, so it also needs a Prometheus remote-write endpoint (`metrics_remote_write_url`) and refuses to start without one. Set `host_metrics: false` to run it without.
 
-## What gets shipped
+All options: [alloy/DOCS.md](alloy/DOCS.md) and [alloy-host/DOCS.md](alloy-host/DOCS.md), or the app's **Documentation** tab.
 
-All systemd journal entries from HAOS, including:
-- Home Assistant Core logs
-- Add-on/app container logs
-- Supervisor logs
-- Host system logs (kernel, networkd, etc.)
+## Features
 
-Stream labels by default: `job` (`systemd-journal`), `hostname`, `unit` and `level` (the journal priority). `syslog_identifier`, `container_name`, `transport` and `priority` can be added as labels or carried as structured metadata; both are off by default, because every extra label multiplies the streams in your Loki.
+**Logs**
+- The whole HAOS journal: Core, Supervisor, every app, the host
+- Basic auth, bearer token or tenant ID
+- Labels: `job`, `hostname`, `unit`, `level`; optional `syslog_identifier`, `container_name`, `transport`, `priority`
+- `host_label`: a fixed `host` label instead of `hostname`
+- Structured metadata
+- Levels read from the message (`level_from_message`)
+- Colour codes removed (`strip_ansi`)
+- Python tracebacks joined into one entry (`multiline_containers`)
+- A Loki outage delays lines instead of losing them (`loki_max_retries`); limits: a restart during the outage loses what is in memory, and a start never reads back more than 7 hours of journal (see `DOCS.md`)
+- Your own Grafana Alloy configuration (`additional_config`, `raw_config`)
 
-## Debug UI
+**Metrics (optional)**
+- Home Assistant's `/api/prometheus` to Prometheus remote write
+- Grafana Alloy's own metrics (`self_metrics`)
+- Host metrics (**Alloy (host metrics)**)
 
-Grafana Alloy's unauthenticated debug UI is not published on the host by default. Map `12345/tcp` in the add-on's Network settings only while debugging.
+**Safety and operation**
+- AppArmor in enforce mode
+- Crash loops stop the app instead of repeating
+- Debug UI on loopback only (`debug_ui` for debugging), no profiling endpoints, no support bundle
+- Credentials in protected files and masked in the log
+- Health check
 
-## What this fork changes
+**Build and updates**
+- Pre-built images on GHCR, published once per version
+- Grafana Alloy verified against Grafana's checksums
+- CI test gate: the image under its AppArmor profile against a real journal, Loki and Prometheus
+- Renovate updates Grafana Alloy and the base image automatically
+- Version = Grafana Alloy version + app revision (`1.23.0.3`); see [CHANGELOG.md](alloy/CHANGELOG.md)
 
-Forked from [ecohash-co/ha-addon-alloy](https://github.com/ecohash-co/ha-addon-alloy) (MIT) to run unattended in two households:
+## Credits
 
-- **AppArmor enabled** with a custom profile (upstream shipped `apparmor: false`).
-- **Pre-built images** on GHCR from the `home-assistant/builder` actions; the HA host pulls and never builds. Each version is published once and its tag never changes, so one version is one image on every host.
-- **Checksum-verified Grafana Alloy download** against Grafana's published `SHA256SUMS`.
-- **Renovate** tracks Grafana Alloy releases, the base image and the actions; the add-on version is the Grafana Alloy version.
-- `libsystemd0` installed explicitly, `build.yaml` removed, debug port unmapped by default, unused `addon_config` mapping dropped.
+This add-on stands on the work of others - thank you both:
+
+- [ecohash-co/ha-addon-alloy](https://github.com/ecohash-co/ha-addon-alloy) by Jordan Miller, who created the add-on. This repository is a fork of it and added AppArmor, the CI test gate, pre-built images, Renovate and the host-metrics variant.
+- [dierochade](https://github.com/dierochade), who fixed the test gate when it broke and wrote `host_label`, `strip_ansi`, `multiline_containers`, `loki_max_retries`, `self_metrics`, the crash-loop stop and a round of hardening in [their fork](https://github.com/dierochade/ha-addon-alloy). All of it is merged here.
 
 ## License
 
