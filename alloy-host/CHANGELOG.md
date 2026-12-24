@@ -12,6 +12,14 @@ The top section is written by Renovate when it moves this add-on onto a new
 base image.
 
 <!-- renovate:base-image -->
+## 1.23.0.5
+
+Built on the Alloy add-on 1.23.0.5, the first one with the work from
+dierochade's fork: see `../alloy/CHANGELOG.md` for everything it carries.
+Host-specific: the new base options are offered here too (`strip_ansi`,
+`multiline_containers`, `loki_max_retries`, `self_metrics`, `debug_ui`), and
+`host_metrics: false` now turns host metrics off.
+
 ## 1.21.3.3
 
 Built on the Alloy add-on 1.21.3.3; nothing host-specific changed.
