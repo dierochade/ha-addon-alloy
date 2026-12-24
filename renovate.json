@@ -11,7 +11,7 @@
   "dependencyDashboard": {
     "enabled": true
   },
-  "platformAutomerge": false,
+  "platformAutomerge": true,
   "gitIgnoredAuthors": [
     "346504218+sporqist-alloy-release[bot]@users.noreply.github.com"
   ],
