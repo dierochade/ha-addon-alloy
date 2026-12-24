@@ -7,10 +7,10 @@ Ship Home Assistant OS systemd journal logs to Grafana Loki using Grafana Alloy.
 
 Replaces the abandoned Promtail add-on, which fails on HAOS 11+ due to the systemd 252+ compact journal format.
 
-Fork of ecohash-co/ha-addon-alloy: AppArmor on, images pre-built by CI and verified against Grafana's checksums, dependencies tracked by Renovate.
+Fork of [sporqist/ha-addon-alloy](https://github.com/sporqist/ha-addon-alloy), which builds on [ecohash-co/ha-addon-alloy](https://github.com/ecohash-co/ha-addon-alloy) - thanks to both. Vibe coded: this fork's changes were written with an AI coding assistant.
 
 For full documentation, see the **Documentation** tab after installing.
 
 ---
 
-The Grafana Labs Marks are trademarks of Grafana Labs. We are not affiliated with, endorsed or sponsored by Grafana Labs or its affiliates.
+The Grafana Labs Marks are trademarks of Grafana Labs. I am not affiliated with, endorsed or sponsored by Grafana Labs or its affiliates.

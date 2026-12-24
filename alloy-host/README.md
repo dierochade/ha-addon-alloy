@@ -9,4 +9,4 @@ For full documentation, see the **Documentation** tab after installing.
 
 ---
 
-The Grafana Labs Marks are trademarks of Grafana Labs. We are not affiliated with, endorsed or sponsored by Grafana Labs or its affiliates.
+The Grafana Labs Marks are trademarks of Grafana Labs. I am not affiliated with, endorsed or sponsored by Grafana Labs or its affiliates.

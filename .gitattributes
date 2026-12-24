@@ -1,0 +1,2 @@
+# Auto-detect text vs binary; force LF for all text files on checkout and commit.
+* text=auto eol=lf

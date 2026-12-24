@@ -22,6 +22,10 @@ jobs:
   prepare:
     name: Prepare
     runs-on: ubuntu-latest
+    # Reads the repository and asks the registry anonymously; without this the
+    # job would inherit the caller's packages: write and id-token: write.
+    permissions:
+      contents: read
     outputs:
       architectures: ${{ steps.info.outputs.architectures }}
       build_matrix: ${{ steps.matrix.outputs.matrix }}
@@ -35,6 +39,8 @@ jobs:
     steps:
       - name: Check out the repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Get app information
         id: info
@@ -42,29 +48,42 @@ jobs:
         with:
           path: "./${{ inputs.app }}"
 
+      # The info action emits every value JSON-encoded (yq -o=json). Decode it
+      # with jq from the environment instead of pasting ${{ }} into the
+      # script, where a $(...) or a backtick in config.yaml would run.
       - name: Normalize app information
         id: normalize
+        env:
+          INFO_IMAGE: ${{ steps.info.outputs.image }}
+          INFO_VERSION: ${{ steps.info.outputs.version }}
+          INFO_NAME: ${{ steps.info.outputs.name }}
+          INFO_DESCRIPTION: ${{ steps.info.outputs.description }}
+          INFO_URL: ${{ steps.info.outputs.url }}
         run: |
-          image=${{ steps.info.outputs.image }}
+          dec() { jq -r 'if . == null then "" else tostring end' <<< "$1"; }
+          image=$(dec "$INFO_IMAGE")
           echo "image_name=${image##*/}" >> "$GITHUB_OUTPUT"
           echo "registry_prefix=${image%/*}" >> "$GITHUB_OUTPUT"
-          version=${{ steps.info.outputs.version }}
-          echo "version=${version}" >> "$GITHUB_OUTPUT"
-          name=${{ steps.info.outputs.name }}
-          echo "name=${name}" >> "$GITHUB_OUTPUT"
-          description=${{ steps.info.outputs.description }}
-          echo "description=${description}" >> "$GITHUB_OUTPUT"
-          url=${{ steps.info.outputs.url }}
-          if [[ -n "$url" && "$url" != "null" ]]; then
+          echo "version=$(dec "$INFO_VERSION")" >> "$GITHUB_OUTPUT"
+          echo "name=$(dec "$INFO_NAME")" >> "$GITHUB_OUTPUT"
+          echo "description=$(dec "$INFO_DESCRIPTION")" >> "$GITHUB_OUTPUT"
+          url=$(dec "$INFO_URL")
+          if [[ -n "$url" ]]; then
             echo "url=${url}" >> "$GITHUB_OUTPUT"
           fi
 
       # Fails closed: a registry that cannot be asked is a failed job, never
-      # "not published, go ahead" - that is how a tag gets overwritten.
+      # "not published, go ahead" - that is how a tag gets overwritten. A denied
+      # package (exit 3) is one that does not exist yet or is private, and the
+      # registry does not say which. For the first release of a new add-on, set
+      # the repository variable FIRST_RELEASE to its directory name; afterwards
+      # make the package public (GHCR creates it private) and clear the variable.
       - name: Publish only a version that is not published yet
         id: published
         env:
           PUBLISH: ${{ inputs.publish }}
+          APP: ${{ inputs.app }}
+          FIRST_RELEASE: ${{ vars.FIRST_RELEASE }}
           IMAGE: ${{ steps.normalize.outputs.registry_prefix }}/${{ steps.normalize.outputs.image_name }}
           VERSION: ${{ steps.normalize.outputs.version }}
         run: |
@@ -72,11 +91,13 @@ jobs:
             echo "publish=false" >> "$GITHUB_OUTPUT"; exit 0
           fi
           rc=0; bash .github/scripts/tag-published.sh "$IMAGE" "$VERSION" || rc=$?
+          if [[ "$rc" == 3 && "$FIRST_RELEASE" == "$APP" ]]; then rc=1; fi
           case "$rc" in
             0) echo "::notice::$IMAGE:$VERSION is already published; published tags never change, so nothing is pushed"
                echo "publish=false" >> "$GITHUB_OUTPUT" ;;
             1) echo "$IMAGE:$VERSION is new; publishing"
                echo "publish=true" >> "$GITHUB_OUTPUT" ;;
+            3) echo "::error::the registry denies access to $IMAGE: make the package public, or for a first release set the repository variable FIRST_RELEASE to $APP"; exit 1 ;;
             *) echo "::error::could not ask the registry whether $IMAGE:$VERSION exists"; exit 1 ;;
           esac
 
@@ -145,20 +166,26 @@ jobs:
         with:
           persist-credentials: false
 
-      # A variant built FROM the published base (alloy-host) is tested against
-      # THIS commit's base, not the published one: the gate then proves the
-      # combination that exists after the base publishes and Renovate bumps
-      # the variant's pin - otherwise a base fix could never pass the gate
-      # here, since the variant would still be running the old generator.
-      # The publish job builds the variant from its Dockerfile as committed,
-      # i.e. from the pinned published base; the bump PR re-gates that.
+      # A variant built FROM the published base (alloy-host) has two cases:
+      #   its pin is this commit's base version - Renovate's bump PR, and every
+      #     push that publishes the variant: test it as committed, on the pinned
+      #     published base, digest included. That is what hosts will pull.
+      #   the base here is ahead of the pin - a PR that changes the base: test
+      #     against THIS commit's base, the combination that exists after the
+      #     base publishes and Renovate bumps the pin. Otherwise a base fix
+      #     could never pass here, with the variant on the old generator.
       - name: Build the amd64 image on the runner
+        env:
+          APP: ${{ inputs.app }}
         run: |
-          if [[ "${{ inputs.app }}" != "alloy" && -d alloy ]]; then
+          pinned=$(sed -n 's/^ARG BASE_IMAGE=[^:]*:\([0-9.]*\)@.*/\1/p' "$APP/Dockerfile")
+          base=$(sed -n 's/^version: "\(.*\)"$/\1/p' alloy/config.yaml)
+          if [[ "$APP" != "alloy" && "$pinned" != "$base" ]]; then
+            echo "::notice::$APP pins base ${pinned:-none}, this commit has $base: testing on this commit's base"
             docker buildx build --load -t base-under-test ./alloy
-            docker buildx build --load --build-arg BASE_IMAGE=base-under-test -t addon-under-test "./${{ inputs.app }}"
+            docker buildx build --load --build-arg BASE_IMAGE=base-under-test -t addon-under-test "./$APP"
           else
-            docker buildx build --load -t addon-under-test "./${{ inputs.app }}"
+            docker buildx build --load -t addon-under-test "./$APP"
           fi
 
       - name: Wait for Loki
@@ -170,9 +197,11 @@ jobs:
           echo "Loki never became ready"; exit 1
 
       - name: Run the end-to-end test
+        env:
+          APP: ${{ inputs.app }}
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq apparmor-utils python3-systemd >/dev/null
-          APP="${{ inputs.app }}" bash .github/scripts/e2e.sh addon-under-test \
+          bash .github/scripts/e2e.sh addon-under-test \
             http://host.docker.internal:3100/loki/api/v1/push \
             http://localhost:3100
 
@@ -194,4 +223,6 @@ jobs:
           image-tags: |
             ${{ needs.prepare.outputs.version }}
             latest
+          # Asked again right before the tag is written.
+          skip-existing: ${{ needs.prepare.outputs.version }}
           registry-prefix: ${{ needs.prepare.outputs.registry_prefix }}
