@@ -16,6 +16,10 @@ goes directly under the marker below, which Renovate needs to find its
 heading.
 
 <!-- renovate:alloy-release -->
+## 1.23.0.6
+
+chore(deps): update ghcr.io/home-assistant/base-debian docker tag to trixie-2026.12.0. Grafana Alloy 1.23.0 is unchanged.
+
 ## 1.23.0.5
 
 - With `structured_metadata` on, a journal entry without a message is dropped.
