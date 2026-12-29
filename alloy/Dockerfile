@@ -12,7 +12,7 @@
 # Pinned tag AND digest of the multi-arch index (amd64 + arm64): a tag can be
 # repointed, a digest cannot. Renovate bumps both together as a content change,
 # so a new base still passes through the e2e gate.
-FROM ghcr.io/home-assistant/base-debian:trixie-2026.11.1@sha256:a7e1db1748f4b3c2d5c01d680f5f85ab32bfd3a0d320d1a9647e6a74e049ed9e
+FROM ghcr.io/home-assistant/base-debian:trixie-2026.12.0@sha256:f64ce2354b2f73aedf2ee1530034adeb35de738bec88d30693c3c4ce36c7e9a9
 
 # Renovate tracks this against grafana/alloy releases and bumps config.yaml's
 # version in the same PR: the add-on version IS the Alloy version.
