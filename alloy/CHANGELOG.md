@@ -16,6 +16,19 @@ goes directly under the marker below, which Renovate needs to find its
 heading.
 
 <!-- renovate:alloy-release -->
+## 1.23.0.8
+
+Two optional log settings from [the fork by Xaponeis](https://github.com/Xaponeis/ha-addon-alloy/pull/2). Both default to empty.
+
+- Use `container_label` to change the output key for `container_name` in
+  labels or structured metadata. Update your dashboards and alerts first.
+- With `level_from_message` enabled, `stderr_info_containers` can treat
+  unmarked stderr from selected containers as `info`. Parsed levels still
+  win. Only select programs whose unmarked stderr you have checked.
+
+The test gate now checks the generated log stages with synthetic records
+and Grafana Alloy, following [the tests by jsmith432](https://github.com/jsmith432/ha-addon-alloy/blob/753336f0450b2f1406a9acb05a166586ff770d2f/tests/test-pipeline.sh).
+
 ## 1.23.0.7
 
 New option `loki_ca_pem`: the certificate of your own CA, for a Loki served

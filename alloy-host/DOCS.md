@@ -17,6 +17,12 @@ Not collected, on purpose:
 
 ## Configuration
 
+These two log settings require a host release based on 1.23.0.8 or later.
+Leave container_label and stderr_info_containers empty to keep the
+existing log labels and severity. A custom container key affects new logs,
+so update dashboards and alerts first. The stderr fallback requires
+`level_from_message` and may hide unmarked errors in matching containers.
+
 All of the base add-on's options, with the same defaults ([its documentation](https://github.com/sporqist/ha-addon-alloy/blob/main/alloy/DOCS.md)), plus:
 
 | Option | Default | What it does |

@@ -188,6 +188,9 @@ jobs:
             docker buildx build --load -t addon-under-test "./$APP"
           fi
 
+      - name: Check generated pipeline on synthetic messages
+        run: bash .github/scripts/test-pipeline.sh addon-under-test
+
       - name: Wait for Loki
         run: |
           for _ in $(seq 1 30); do

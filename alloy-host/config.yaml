@@ -57,6 +57,8 @@ options:
   loki_tenant_id: ""
   loki_ca_pem: ""
   host_label: ""
+  container_label: ""
+  stderr_info_containers: ""
   multiline_containers: ""
   metrics_url: ""
   metrics_token: ""
@@ -84,6 +86,10 @@ schema:
   # A static `host` stream label in place of `hostname`, for a Loki whose other
   # sources name the machine that way. Empty = hostname as chosen above.
   host_label: "str?"
+  # Output key only. Keep selecting container_name in stream_labels.
+  container_label: "str?"
+  # With level_from_message, unmarked stderr falls back to info only here.
+  stderr_info_containers: "str?"
   # A regex of container names (e.g. homeassistant|hassio_supervisor) whose
   # Python tracebacks are joined into one entry. Empty = off.
   multiline_containers: "str?"

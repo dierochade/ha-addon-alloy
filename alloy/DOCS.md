@@ -19,13 +19,28 @@ The defaults ship the journal **as journald recorded it**: job `systemd-journal`
 | `log_level` | `info` | Grafana Alloy's own verbosity (`debug`, `info`, `warn`, `error`) |
 | `job` | `systemd-journal` | The `job` label on every stream. Set it if this instance should be told apart from other journals in the same Grafana Loki |
 | `stream_labels` | `hostname`, `unit`, `level` | Which journal fields become **stream labels**. Also available: `syslog_identifier`, `container_name`, `transport`, `priority`. Every added label multiplies streams in your Grafana Loki - add deliberately |
+| `container_label` | *(empty)* | Overrides the output key `container_name` in labels or structured metadata. For example, set it to `container` to match another collector. Use a unique name with ASCII letters, digits and underscores. It cannot start with a digit or `__`. This setting never enables a field by itself. |
 | `structured_metadata` | `false` | Carry `syslog_identifier`, `container_name`, `transport` and `priority` as [structured metadata](https://grafana.com/docs/loki/latest/get-started/labels/structured-metadata/) on every line - queryable, but not streams. **Needs Grafana Loki 2.9+ with structured metadata enabled (schema v13)**; a Grafana Loki without it rejects the whole push, which is why this is off by default |
-| `level_from_message` | `false` | Docker's journald driver logs a container's stderr at priority `err`, so an add-on's `WARN` or `INFO` line written to stderr arrives as `level="error"`. When on, container lines at that priority get `level` re-derived from the head of the line (its first 80 characters), where the leftmost level wins: a lowercase level as the first word (`info: ...`, `s6-rc: info: ...`, `[warn] ...`), logfmt `level=...` in any case, a bare `WARN`/`INFO`/... token, or a lowercase level in brackets (`[warn]` after a timestamp). A line that starts with `ERROR` stays an error, whatever it mentions later. A logfmt `level=` further on is the fallback; without any, `error`. Off = the journal's own priority, untouched |
+| `level_from_message` | `false` | Docker's journald driver logs a container's stderr at priority `err`, so an add-on's `WARN` or `INFO` line written to stderr arrives as `level="error"`. When on, container lines at that priority get `level` re-derived from the head of the line (its first 80 characters), where the leftmost level wins: a lowercase level as the first word (`info: ...`, `s6-rc: info: ...`, `[warn] ...`), logfmt `level=...` in any case, a bare `WARN`/`INFO`/... token, or a lowercase level in brackets (`[warn]` after a timestamp). A line that starts with `ERROR` stays an error, whatever it mentions later. A logfmt `level=` further on still counts. Without a recognised level, the default is `error`. Off = the journal's own priority, untouched |
+| `stderr_info_containers` | *(empty)* | With `level_from_message` on, fall back to `info` for unmarked stderr from containers matching this whole-name regex (for example `ssh\|logger`). The same regex restrictions as `multiline_containers` apply. Parsed levels still win. Host entries and other containers keep their normal fallback. |
 | `strip_ansi` | `false` | Removes terminal colour codes (`ESC [ ... m`) from every line before anything else reads it. Home Assistant, the Supervisor and Zigbee2MQTT colour their output; the codes are garbage in Grafana and break `|=` searches. Off = the line as the journal recorded it |
 | `multiline_containers` | *(empty)* | Regex of container names (for example `homeassistant\|hassio_supervisor`) whose Python tracebacks are joined into one entry. Docker's journald driver writes every traceback line as its own entry; with this, a line that does not start with a timestamp (or Python's `--- Logging error ---`) is appended to the record before it, for up to 3 s and 128 lines. The joined entry keeps the first line's timestamp and labels, and `level_from_message` reads its level from that first line. Letters, digits and regex characters only, no `(?` flags. Empty = off |
 | `host_label` | *(empty)* | When set, every line gets a static `host` stream label with this value instead of `hostname` (which is then not set, even if chosen in `stream_labels`). For a Grafana Loki whose other sources already name the machine with `host`. Empty = `hostname` as chosen |
 | `additional_config` | *(empty)* | Raw Grafana Alloy config appended to the generated file, validated before Grafana Alloy starts |
 | `debug_ui` | `false` | Grafana Alloy's unauthenticated debug UI on `0.0.0.0` instead of loopback, for debugging with a mapped host port (see [Debug UI](#debug-ui)) |
+
+**Changing the container key.** Keep selecting `container_name` in
+`stream_labels`. With `container_label: container`, new streams then use
+`{container="ssh"}`. Older data keeps `{container_name="ssh"}`, so cover both
+keys in dashboards and alerts until those records expire. If you send the
+field only as structured metadata, update the filter after the selector,
+for example `{job="systemd-journal"} | container="ssh"`. Leave the option
+empty to keep the existing key.
+
+**Before changing the stderr fallback.** Check a sample from the container
+first. Some programs send routine status to stderr. A genuine failure with
+no recognised level from that container will also become `info`, so avoid
+broad patterns and review alerts that depend on `level="error"`.
 
 **Grafana Cloud:** the stack's *Loki* details page has the push URL and the user ID. Create an access policy token with the `logs:write` scope for the password:
 

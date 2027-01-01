@@ -60,6 +60,12 @@ configuration:
       level. EVERY added label multiplies the number of streams in your Grafana Loki;
       syslog_identifier and container_name are high-cardinality. Prefer
       "Structured metadata" for those if your Grafana Loki supports it.
+  container_label:
+    name: Container label name
+    description: >-
+      Output name for container_name in stream labels or structured metadata.
+      Empty keeps container_name. Keep choosing container_name in Stream labels.
+      Changing this name affects new logs. Update your dashboards and alerts first.
   structured_metadata:
     name: Structured metadata
     description: >-
@@ -75,6 +81,12 @@ configuration:
       that priority get their level from the start of the message text: the
       leftmost of level=..., a bare WARN/INFO/... token, or a lowercase level
       such as "info: ..." or "[warn]". Off keeps the journal's own priority.
+  stderr_info_containers:
+    name: Containers with unmarked stderr at info
+    description: >-
+      With Level from message enabled, use info when no level is recognised on
+      stderr from a matching container. Use a whole-name regex such as ssh|logger.
+      An unmarked error may also become info. Leave empty to keep error.
   strip_ansi:
     name: Strip ANSI colour codes
     description: >-
