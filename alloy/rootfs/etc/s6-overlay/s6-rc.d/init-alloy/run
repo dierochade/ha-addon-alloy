@@ -295,6 +295,49 @@ else
     loki_retries_desc="${LOKI_MAX_RETRIES} times, then the batch is dropped"
 fi
 
+# loki_ca_pem: the CA that signed the certificate of loki_url, for a Loki
+# behind a private CA. It is public data, so it goes into the config itself.
+# The options form is a one-line field and drops the line breaks of a pasted
+# PEM, so each certificate is rebuilt from its BEGIN/END markers. `alloy
+# validate` accepts any text here and Alloy then fails at start, so openssl
+# reads every certificate first. Nothing of the value is ever printed: someone
+# may paste a private key by mistake. openssl is looser than Alloy: a
+# certificate Go cannot use (a brainpool key, say) passes here and fails at
+# start.
+loki_tls=""
+loki_ca_count=0
+refuse_ca() {
+    echo "!! loki_ca_pem is not a PEM certificate: paste the CA certificate from its -----BEGIN CERTIFICATE----- to its -----END CERTIFICATE----- line, and no key or other text. The value is not shown here."
+    exit 1
+}
+# One certificate per line: its base64 body with all whitespace removed. An
+# error if anything but whole certificate blocks and whitespace is present.
+if ! loki_ca_bodies=$(jq -r '
+    "-----BEGIN CERTIFICATE-----([^-]*)-----END CERTIFICATE-----" as $block
+    | (.loki_ca_pem // "") as $pem
+    | [ $pem | scan($block) | .[0] | gsub("\\s"; "") ] as $bodies
+    | if ($pem | gsub($block; "") | test("\\S"))
+         or ($bodies | any(test("^[A-Za-z0-9+/]+={0,2}$") | not))
+      then error("no certificate") else $bodies[] end' "${OPTIONS_FILE}" 2>/dev/null); then
+    refuse_ca
+fi
+if [ -n "${loki_ca_bodies}" ]; then
+    loki_ca=""
+    while IFS= read -r body; do
+        cert=$(printf -- '-----BEGIN CERTIFICATE-----\n%s\n-----END CERTIFICATE-----' "$(fold -w 64 <<< "${body}")")
+        # Parse stdin only. OpenSSL also opens the system bundle by default,
+        # which the generator's AppArmor profile does not grant. Scope this
+        # setting to the parser so Alloy's TLS verification is unaffected.
+        SSL_CERT_FILE=/dev/null openssl x509 -noout >/dev/null 2>&1 <<< "${cert}" || refuse_ca
+        # \n as two characters: the escape inside an Alloy string.
+        loki_ca+="${cert//$'\n'/\\n}\\n"
+        loki_ca_count=$((loki_ca_count + 1))
+    done <<< "${loki_ca_bodies}"
+    loki_tls="    tls_config {
+      ca_pem = \"${loki_ca}\"
+    }"
+fi
+
 # Every option that lands inside an Alloy string, escaped once, here.
 LOKI_URL_S=$(alloy_str loki_url "${LOKI_URL}")
 JOB_S=$(alloy_str job "${JOB}")
@@ -304,6 +347,12 @@ echo "-----------------------------------------------------------"
 echo " Grafana Alloy for Home Assistant (${VARIANT})"
 echo " Loki URL: $(redact "${LOKI_URL}")   auth: ${loki_auth_kind}$([ -n "${LOKI_TENANT_ID}" ] && echo "   tenant: ${LOKI_TENANT_ID}")"
 cleartext_creds "${LOKI_URL}" "${loki_auth_kind}"
+if [ "${loki_ca_count}" -gt 0 ]; then
+    case "${LOKI_URL}" in
+        [Hh][Tt][Tt][Pp]://*) echo " WARNING: loki_ca_pem is set but loki_url is http:// - there is no certificate to check." ;;
+        *) echo " Loki certificate checked against loki_ca_pem only (${loki_ca_count} certificate(s)), not the public CAs" ;;
+    esac
+fi
 echo " Loki push retried: ${loki_retries_desc}"
 echo " Journal path: ${JOURNAL_PATH}"
 echo " Log level: ${LOG_LEVEL}"
@@ -546,6 +595,7 @@ loki.write "loki" {
     url                 = "${LOKI_URL_S}"
     max_backoff_retries = ${loki_max_attempts}
 ${loki_auth}
+${loki_tls}
   }
 }
 EOF

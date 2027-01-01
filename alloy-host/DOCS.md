@@ -27,6 +27,20 @@ All of the base add-on's options, with the same defaults ([its documentation](ht
 
 Set `metrics_instance` to your Home Assistant's hostname - the add-on cannot see it, and without it the `instance` label is the container's id.
 
+## Loki with a private certificate authority
+
+For an HTTPS Loki server behind your own CA, paste the public CA certificate
+into `loki_ca_pem`. Include the BEGIN and END lines. The form also accepts a
+certificate pasted on one line. Never paste a private key.
+
+An empty field keeps the system trust store. When set, only the supplied
+certificates are trusted for the Loki push. During a CA rotation, paste both
+certificates, switch the server, then remove the old one. This setting does
+not affect Prometheus remote write, metrics scraping or `raw_config`.
+
+Use a host release based on 1.23.0.7 or later. Earlier images ignore this
+field even if the repository already shows it.
+
 ## Expert: raw configuration mode
 
 `raw_config: true` works here exactly as in the base add-on: Additional Grafana Alloy configuration becomes the whole configuration and everything else - including host metrics - is ignored. You then write your own `prometheus.exporter.unix` block if you want them; the profile allows the same reads.

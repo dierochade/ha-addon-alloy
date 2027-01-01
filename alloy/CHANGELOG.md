@@ -16,6 +16,14 @@ goes directly under the marker below, which Renovate needs to find its
 heading.
 
 <!-- renovate:alloy-release -->
+## 1.23.0.7
+
+New option `loki_ca_pem`: the certificate of your own CA, for a Loki served
+over HTTPS with a certificate no public CA signed. Without it nothing changes.
+Thanks to [fearmyflames](https://github.com/sporqist/ha-addon-alloy/pull/57)
+for adding this. The host variant will pick it up when it updates its base
+image. Grafana Alloy 1.23.0 is unchanged.
+
 ## 1.23.0.6
 
 chore(deps): update ghcr.io/home-assistant/base-debian docker tag to trixie-2026.12.0. Grafana Alloy 1.23.0 is unchanged.

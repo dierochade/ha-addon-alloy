@@ -25,6 +25,7 @@ RUN apt-get update \
         curl \
         jq \
         libsystemd0 \
+        openssl \
         unzip \
     && rm -rf /var/lib/apt/lists/*
 

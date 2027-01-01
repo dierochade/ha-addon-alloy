@@ -27,6 +27,13 @@ configuration:
     description: >-
       Sent as the X-Scope-OrgID header, for a multi-tenant Loki. Leave empty
       for a single-tenant Loki and for Grafana Cloud.
+  loki_ca_pem:
+    name: Grafana Loki CA certificate
+    description: >-
+      Only for a Loki whose https certificate comes from your own CA: paste
+      that CA's certificate (PEM, BEGIN to END). Pasting it on one line is
+      fine. The certificate is then checked against this CA only, not the
+      public ones. Never paste a private key.
   loki_max_retries:
     name: Grafana Loki push retries
     description: >-

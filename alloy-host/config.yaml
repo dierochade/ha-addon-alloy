@@ -55,6 +55,7 @@ options:
   loki_password: ""
   loki_bearer_token: ""
   loki_tenant_id: ""
+  loki_ca_pem: ""
   host_label: ""
   multiline_containers: ""
   metrics_url: ""
@@ -90,6 +91,8 @@ schema:
   loki_password: "password?"
   loki_bearer_token: "password?"
   loki_tenant_id: "str?"
+  # Private CA for the Loki HTTPS push only.
+  loki_ca_pem: "str?"
   # How often a failed push is retried before its batch is dropped; 0 = until
   # it succeeds (the journal is the buffer, up to its size limit).
   loki_max_retries: "int(0,)"

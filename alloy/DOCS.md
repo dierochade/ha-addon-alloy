@@ -13,6 +13,7 @@ The defaults ship the journal **as journald recorded it**: job `systemd-journal`
 | `loki_url` | *(required)* | Grafana Loki push endpoint, e.g. `http://192.168.1.45:3100/loki/api/v1/push`. The address of the machine Grafana Loki runs on: `localhost` is the add-on itself, so the add-on refuses it. Put credentials into the options below, not into the URL: `user:password@` or `?token=...` in a URL is masked in the log, but stands in clear in the generated config and the debug UI |
 | `loki_username` / `loki_password` | *(empty)* | Basic auth for the push, as Grafana Cloud and most reverse proxies require. The password is kept in a 0600 file, never in the generated config. Over an `http://` URL the add-on warns: the credentials are then readable on the network |
 | `loki_bearer_token` | *(empty)* | Sent as `Authorization: Bearer …` instead, for a token-checking proxy. Set this **or** a username, not both - the add-on refuses both |
+| `loki_ca_pem` | *(empty)* | PEM certificate of your own CA, for a `loki_url` over https that no public CA signed. See **A Loki behind your own CA** |
 | `loki_tenant_id` | *(empty)* | Sent as `X-Scope-OrgID`, for a multi-tenant Grafana Loki. Not needed for Grafana Cloud or a single-tenant Loki |
 | `loki_max_retries` | `0` | How often a failed push is retried before its batch is dropped. `0` = until it succeeds; `10` gives up after about 8.5 to 13.5 minutes. While a push retries, Grafana Alloy stops reading and the journal holds the lines, so a Grafana Loki outage delays them - as long as the journal still has them when it ends. See **Health and restarts** |
 | `log_level` | `info` | Grafana Alloy's own verbosity (`debug`, `info`, `warn`, `error`) |
@@ -53,6 +54,27 @@ Off by default. When on, the add-on scrapes one OpenMetrics endpoint - by defaul
 | `metrics_job` | `homeassistant` | The `job` label on the metrics |
 
 **A token for Home Assistant, least privilege:** create a *user* (Settings → People → Users tab), not a person - a person would become an entity the scrape exports. The `/api/prometheus` endpoint only needs to read, so put the user in the read-only group; the UI does not offer it, but from an admin session the websocket command `{"type":"config/auth/update","user_id":"<id>","group_ids":["system-read-only"],"local_only":true}` does. Then log in as that user once and create a long-lived access token under Profile → Security. That token can read every entity and control none.
+
+## A Loki behind your own CA
+
+A `loki_url` over https whose certificate comes from your own CA (step-ca,
+OpenBao, a reverse proxy's internal CA) receives nothing. While the push is
+being retried the reason, `x509: certificate signed by unknown authority`, is
+logged only with `log_level: debug`. Put that CA's **certificate** into `loki_ca_pem`, from
+`-----BEGIN CERTIFICATE-----` to `-----END CERTIFICATE-----`. The options form
+drops the line breaks of a paste, which is fine: the add-on rebuilds them. In
+YAML, a `!secret` reference works too.
+
+- Give the CA (the root, not the server's own certificate). To change CAs
+  without a gap, paste both certificates one after the other.
+- The push is then checked against these certificates **only**, not the public
+  CAs.
+- It applies to the Loki push. Metrics scrape and remote write are unchanged.
+- It is ignored with `raw_config`: set `tls_config` in your own `loki.write`.
+- For host metrics, use an `alloy-host` release with this option in its form
+  and a base image of 1.23.0.7 or later. Updating the standard add-on alone
+  does not update the host variant.
+- Never paste a private key. The add-on refuses anything but certificates.
 
 ## Debug UI
 
