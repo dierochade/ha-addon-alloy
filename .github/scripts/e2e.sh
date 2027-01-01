@@ -841,27 +841,25 @@ say "13. Crashes: one is restarted in place, a series stops the add-on"
 if [ -z "$LOCAL" ]; then
   start_addon "{\"loki_url\":\"$LOKI_PUSH\",\"job\":\"e2e-crash\"}"
   SVC=/run/service/alloy
-  # crash: SIGKILL Alloy through s6 once it is up (a kill while it is down
-  # between two spawns would hit nothing and count nothing).
-  crash() {
-    local up=""
-    for _ in $(seq 1 30); do
-      [ "$(docker exec "$NAME" /command/s6-svstat -o up "$SVC" 2>/dev/null)" = "true" ] && { up=1; break; }
+  # s6-svc -k queues a signal. Another "up" check can still see the
+  # previous process. Require each counted crash AND the new HTTP
+  # listener before the next kill, within the same 60-second window.
+  deadline=$((SECONDS + 50))
+  for n in 1 2; do
+    docker exec "$NAME" /command/s6-svc -k "$SVC"
+    while :; do
+      [ "$SECONDS" -lt "$deadline" ] || fail "No counted crash and ready replacement after SIGKILL $n"
+      case "$(docker logs "$NAME" 2>&1)" in
+        *"was killed by signal 9; restarting ($n of 3 "*)
+          if docker exec "$NAME" curl -sf --max-time 1 -o /dev/null http://127.0.0.1:12345/-/ready; then
+            echo "crash $n counted, replacement ready"
+            break
+          fi ;;
+      esac
       sleep 1
     done
-    [ -n "$up" ] || fail "Alloy is not up to be killed"
-    docker exec "$NAME" /command/s6-svc -k "$SVC"
-  }
-  crash
-  ready=""
-  for _ in $(seq 1 30); do
-    sleep 2
-    docker exec "$NAME" curl -sf -o /dev/null http://127.0.0.1:12345/-/ready && { ready=1; break; }
   done
-  [ -n "$ready" ] || fail "Alloy did not come back after one crash"
-  case "$(docker logs "$NAME" 2>&1)" in *"restarting (1 of 3"*) : ;; *) fail "the finish script did not count the crash" ;; esac
-  echo "one crash: restarted in place, ready again"
-  crash; crash
+  docker exec "$NAME" /command/s6-svc -k "$SVC"
   running=true
   for _ in $(seq 1 30); do
     running=$(docker inspect -f '{{.State.Running}}' "$NAME" 2>/dev/null || echo false)
