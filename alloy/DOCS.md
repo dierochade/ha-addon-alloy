@@ -13,18 +13,34 @@ The defaults ship the journal **as journald recorded it**: job `systemd-journal`
 | `loki_url` | *(required)* | Grafana Loki push endpoint, e.g. `http://192.168.1.45:3100/loki/api/v1/push`. The address of the machine Grafana Loki runs on: `localhost` is the add-on itself, so the add-on refuses it. Put credentials into the options below, not into the URL: `user:password@` or `?token=...` in a URL is masked in the log, but stands in clear in the generated config and the debug UI |
 | `loki_username` / `loki_password` | *(empty)* | Basic auth for the push, as Grafana Cloud and most reverse proxies require. The password is kept in a 0600 file, never in the generated config. Over an `http://` URL the add-on warns: the credentials are then readable on the network |
 | `loki_bearer_token` | *(empty)* | Sent as `Authorization: Bearer …` instead, for a token-checking proxy. Set this **or** a username, not both - the add-on refuses both |
+| `loki_ca_pem` | *(empty)* | PEM certificate of your own CA, for a `loki_url` over https that no public CA signed. See **A Loki behind your own CA** |
 | `loki_tenant_id` | *(empty)* | Sent as `X-Scope-OrgID`, for a multi-tenant Grafana Loki. Not needed for Grafana Cloud or a single-tenant Loki |
 | `loki_max_retries` | `0` | How often a failed push is retried before its batch is dropped. `0` = until it succeeds; `10` gives up after about 8.5 to 13.5 minutes. While a push retries, Grafana Alloy stops reading and the journal holds the lines, so a Grafana Loki outage delays them - as long as the journal still has them when it ends. See **Health and restarts** |
 | `log_level` | `info` | Grafana Alloy's own verbosity (`debug`, `info`, `warn`, `error`) |
 | `job` | `systemd-journal` | The `job` label on every stream. Set it if this instance should be told apart from other journals in the same Grafana Loki |
 | `stream_labels` | `hostname`, `unit`, `level` | Which journal fields become **stream labels**. Also available: `syslog_identifier`, `container_name`, `transport`, `priority`. Every added label multiplies streams in your Grafana Loki - add deliberately |
+| `container_label` | *(empty)* | Overrides the output key `container_name` in labels or structured metadata. For example, set it to `container` to match another collector. Use a unique name with ASCII letters, digits and underscores. It cannot start with a digit or `__`. This setting never enables a field by itself. |
 | `structured_metadata` | `false` | Carry `syslog_identifier`, `container_name`, `transport` and `priority` as [structured metadata](https://grafana.com/docs/loki/latest/get-started/labels/structured-metadata/) on every line - queryable, but not streams. **Needs Grafana Loki 2.9+ with structured metadata enabled (schema v13)**; a Grafana Loki without it rejects the whole push, which is why this is off by default |
-| `level_from_message` | `false` | Docker's journald driver logs a container's stderr at priority `err`, so an add-on's `WARN` or `INFO` line written to stderr arrives as `level="error"`. When on, container lines at that priority get `level` re-derived from the head of the line (its first 80 characters), where the leftmost level wins: a lowercase level as the first word (`info: ...`, `s6-rc: info: ...`, `[warn] ...`), logfmt `level=...` in any case, a bare `WARN`/`INFO`/... token, or a lowercase level in brackets (`[warn]` after a timestamp). A line that starts with `ERROR` stays an error, whatever it mentions later. A logfmt `level=` further on is the fallback; without any, `error`. Off = the journal's own priority, untouched |
+| `level_from_message` | `false` | Docker's journald driver logs a container's stderr at priority `err`, so an add-on's `WARN` or `INFO` line written to stderr arrives as `level="error"`. When on, container lines at that priority get `level` re-derived from the head of the line (its first 80 characters), where the leftmost level wins: a lowercase level as the first word (`info: ...`, `s6-rc: info: ...`, `[warn] ...`), logfmt `level=...` in any case, a bare `WARN`/`INFO`/... token, or a lowercase level in brackets (`[warn]` after a timestamp). A line that starts with `ERROR` stays an error, whatever it mentions later. A logfmt `level=` further on still counts. Without a recognised level, the default is `error`. Off = the journal's own priority, untouched |
+| `stderr_info_containers` | *(empty)* | With `level_from_message` on, fall back to `info` for unmarked stderr from containers matching this whole-name regex (for example `ssh\|logger`). The same regex restrictions as `multiline_containers` apply. Parsed levels still win. Host entries and other containers keep their normal fallback. |
 | `strip_ansi` | `false` | Removes terminal colour codes (`ESC [ ... m`) from every line before anything else reads it. Home Assistant, the Supervisor and Zigbee2MQTT colour their output; the codes are garbage in Grafana and break `|=` searches. Off = the line as the journal recorded it |
 | `multiline_containers` | *(empty)* | Regex of container names (for example `homeassistant\|hassio_supervisor`) whose Python tracebacks are joined into one entry. Docker's journald driver writes every traceback line as its own entry; with this, a line that does not start with a timestamp (or Python's `--- Logging error ---`) is appended to the record before it, for up to 3 s and 128 lines. The joined entry keeps the first line's timestamp and labels, and `level_from_message` reads its level from that first line. Letters, digits and regex characters only, no `(?` flags. Empty = off |
 | `host_label` | *(empty)* | When set, every line gets a static `host` stream label with this value instead of `hostname` (which is then not set, even if chosen in `stream_labels`). For a Grafana Loki whose other sources already name the machine with `host`. Empty = `hostname` as chosen |
 | `additional_config` | *(empty)* | Raw Grafana Alloy config appended to the generated file, validated before Grafana Alloy starts |
 | `debug_ui` | `false` | Grafana Alloy's unauthenticated debug UI on `0.0.0.0` instead of loopback, for debugging with a mapped host port (see [Debug UI](#debug-ui)) |
+
+**Changing the container key.** Keep selecting `container_name` in
+`stream_labels`. With `container_label: container`, new streams then use
+`{container="ssh"}`. Older data keeps `{container_name="ssh"}`, so cover both
+keys in dashboards and alerts until those records expire. If you send the
+field only as structured metadata, update the filter after the selector,
+for example `{job="systemd-journal"} | container="ssh"`. Leave the option
+empty to keep the existing key.
+
+**Before changing the stderr fallback.** Check a sample from the container
+first. Some programs send routine status to stderr. A genuine failure with
+no recognised level from that container will also become `info`, so avoid
+broad patterns and review alerts that depend on `level="error"`.
 
 **Grafana Cloud:** the stack's *Loki* details page has the push URL and the user ID. Create an access policy token with the `logs:write` scope for the password:
 
@@ -53,6 +69,27 @@ Off by default. When on, the add-on scrapes one OpenMetrics endpoint - by defaul
 | `metrics_job` | `homeassistant` | The `job` label on the metrics |
 
 **A token for Home Assistant, least privilege:** create a *user* (Settings → People → Users tab), not a person - a person would become an entity the scrape exports. The `/api/prometheus` endpoint only needs to read, so put the user in the read-only group; the UI does not offer it, but from an admin session the websocket command `{"type":"config/auth/update","user_id":"<id>","group_ids":["system-read-only"],"local_only":true}` does. Then log in as that user once and create a long-lived access token under Profile → Security. That token can read every entity and control none.
+
+## A Loki behind your own CA
+
+A `loki_url` over https whose certificate comes from your own CA (step-ca,
+OpenBao, a reverse proxy's internal CA) receives nothing. While the push is
+being retried the reason, `x509: certificate signed by unknown authority`, is
+logged only with `log_level: debug`. Put that CA's **certificate** into `loki_ca_pem`, from
+`-----BEGIN CERTIFICATE-----` to `-----END CERTIFICATE-----`. The options form
+drops the line breaks of a paste, which is fine: the add-on rebuilds them. In
+YAML, a `!secret` reference works too.
+
+- Give the CA (the root, not the server's own certificate). To change CAs
+  without a gap, paste both certificates one after the other.
+- The push is then checked against these certificates **only**, not the public
+  CAs.
+- It applies to the Loki push. Metrics scrape and remote write are unchanged.
+- It is ignored with `raw_config`: set `tls_config` in your own `loki.write`.
+- For host metrics, use an `alloy-host` release with this option in its form
+  and a base image of 1.23.0.7 or later. Updating the standard add-on alone
+  does not update the host variant.
+- Never paste a private key. The add-on refuses anything but certificates.
 
 ## Debug UI
 

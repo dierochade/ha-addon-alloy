@@ -40,8 +40,9 @@ All options: [alloy/DOCS.md](alloy/DOCS.md) and [alloy-host/DOCS.md](alloy-host/
 - Basic auth, bearer token or tenant ID
 - Labels: `job`, `hostname`, `unit`, `level`; optional `syslog_identifier`, `container_name`, `transport`, `priority`
 - `host_label`: a fixed `host` label instead of `hostname`
+- Rename the `container_name` label or metadata key with `container_label`
 - Structured metadata
-- Levels read from the message (`level_from_message`)
+- Levels read from the message (`level_from_message`), with optional fallback to `info` for unmarked stderr from selected containers (`stderr_info_containers`)
 - Colour codes removed (`strip_ansi`)
 - Python tracebacks joined into one entry (`multiline_containers`)
 - A Loki outage delays lines instead of losing them (`loki_max_retries`); limits: a restart during the outage loses what is in memory, and a start never reads back more than 7 hours of journal (see `DOCS.md`)
@@ -65,6 +66,15 @@ All options: [alloy/DOCS.md](alloy/DOCS.md) and [alloy-host/DOCS.md](alloy-host/
 - CI test gate: the image under its AppArmor profile against a real journal, Loki and Prometheus
 - Renovate updates Grafana Alloy and the base image automatically
 - Version = Grafana Alloy version + app revision (`1.23.0.3`); see [CHANGELOG.md](alloy/CHANGELOG.md)
+
+## Checking the log pipeline
+
+Run `bash .github/scripts/test-pipeline.sh` from the repository root with the
+base image pinned in `alloy-host/Dockerfile` already cached in Docker. The test
+uses the local generator and the image's Grafana Alloy binary. Pass a local
+image name to test the generator inside that image instead, as CI does.
+Synthetic records travel over container loopback to an echo sink. No host
+journal, published ports, external connections or registry pulls are needed.
 
 ## Credits
 
