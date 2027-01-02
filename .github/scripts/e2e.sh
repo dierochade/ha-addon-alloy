@@ -37,6 +37,8 @@
 #      while Loki is down arrives after it returns and nothing is dropped;
 #      with loki_max_retries 1 a batch is sent exactly twice, then dropped;
 #      a 429 is retried
+#  14. loki_ca_pem: a private-CA Loki over https is reached with the CA and not
+#      without it; a non-certificate or a key in the option is refused
 #  13. a single Alloy crash is restarted in place; three within 60 s stop the
 #      container with 128 + the signal as its exit code
 #   5. (also) self_metrics: Alloy's own series reach Prometheus as job=alloy
@@ -841,27 +843,25 @@ say "13. Crashes: one is restarted in place, a series stops the add-on"
 if [ -z "$LOCAL" ]; then
   start_addon "{\"loki_url\":\"$LOKI_PUSH\",\"job\":\"e2e-crash\"}"
   SVC=/run/service/alloy
-  # crash: SIGKILL Alloy through s6 once it is up (a kill while it is down
-  # between two spawns would hit nothing and count nothing).
-  crash() {
-    local up=""
-    for _ in $(seq 1 30); do
-      [ "$(docker exec "$NAME" /command/s6-svstat -o up "$SVC" 2>/dev/null)" = "true" ] && { up=1; break; }
+  # s6-svc -k queues a signal. Another "up" check can still see the
+  # previous process. Require each counted crash AND the new HTTP
+  # listener before the next kill, within the same 60-second window.
+  deadline=$((SECONDS + 50))
+  for n in 1 2; do
+    docker exec "$NAME" /command/s6-svc -k "$SVC"
+    while :; do
+      [ "$SECONDS" -lt "$deadline" ] || fail "No counted crash and ready replacement after SIGKILL $n"
+      case "$(docker logs "$NAME" 2>&1)" in
+        *"was killed by signal 9; restarting ($n of 3 "*)
+          if docker exec "$NAME" curl -sf --max-time 1 -o /dev/null http://127.0.0.1:12345/-/ready; then
+            echo "crash $n counted, replacement ready"
+            break
+          fi ;;
+      esac
       sleep 1
     done
-    [ -n "$up" ] || fail "Alloy is not up to be killed"
-    docker exec "$NAME" /command/s6-svc -k "$SVC"
-  }
-  crash
-  ready=""
-  for _ in $(seq 1 30); do
-    sleep 2
-    docker exec "$NAME" curl -sf -o /dev/null http://127.0.0.1:12345/-/ready && { ready=1; break; }
   done
-  [ -n "$ready" ] || fail "Alloy did not come back after one crash"
-  case "$(docker logs "$NAME" 2>&1)" in *"restarting (1 of 3"*) : ;; *) fail "the finish script did not count the crash" ;; esac
-  echo "one crash: restarted in place, ready again"
-  crash; crash
+  docker exec "$NAME" /command/s6-svc -k "$SVC"
   running=true
   for _ in $(seq 1 30); do
     running=$(docker inspect -f '{{.State.Running}}' "$NAME" 2>/dev/null || echo false)
@@ -875,6 +875,50 @@ if [ -z "$LOCAL" ]; then
   echo "three crashes within 60 s: the add-on stopped, exit code $code"
 else
   echo "skipped (E2E_LOCAL: no AppArmor, but the s6 behaviour is the same; run it in CI)"
+fi
+
+say "14. loki_ca_pem: a Loki behind a private CA"
+# The same auth proxy over TLS, with a certificate from a CA made for this run.
+TLS_DIR=$(mktemp -d)
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 2 \
+  -subj "/CN=e2e CA" -keyout "$TLS_DIR/ca.key" -out "$TLS_DIR/ca.crt" \
+  -addext "basicConstraints=critical,CA:TRUE" -addext "keyUsage=critical,keyCertSign" 2>/dev/null
+openssl req -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -subj "/CN=host.docker.internal" \
+  -keyout "$TLS_DIR/leaf.key" -out "$TLS_DIR/leaf.csr" 2>/dev/null
+openssl x509 -req -in "$TLS_DIR/leaf.csr" -CA "$TLS_DIR/ca.crt" -CAkey "$TLS_DIR/ca.key" -CAcreateserial -days 2 \
+  -extfile <(echo "subjectAltName=DNS:host.docker.internal") -out "$TLS_DIR/leaf.crt" 2>/dev/null
+# tls_opts <job> <loki_url> <ca text> [log_level]
+tls_opts() { python3 -c 'import json,sys; print(json.dumps(dict(zip(["job","loki_url","loki_ca_pem","loki_username","loki_password","loki_tenant_id","log_level"], sys.argv[1:]))))' "$1" "$2" "$3" "$LOKI_USER" "$LOKI_PASS" "$LOKI_TENANT" "${4:-info}"; }
+# Refusals: text that is no certificate, and a key pasted along with one.
+expect_refusal "$(tls_opts e2e-tls "$LOKI_PUSH" "not a certificate")" "loki_ca_pem is not a PEM certificate"
+expect_refusal "$(tls_opts e2e-tls "$LOKI_PUSH" $'-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----')" "loki_ca_pem is not a PEM certificate"
+expect_refusal "$(tls_opts e2e-tls "$LOKI_PUSH" "$(cat "$TLS_DIR/ca.crt" "$TLS_DIR/ca.key")")" "loki_ca_pem is not a PEM certificate"
+# The key just refused must not be in the log (the second line of the file is
+# the start of its base64 body).
+case "$(docker logs "$NAME" 2>&1)" in *"$(sed -n 2p "$TLS_DIR/ca.key")"*) fail "a pasted private key is in the add-on log" ;; esac
+if [ -z "$LOCAL" ]; then
+  TLS_PORT=9113
+  TLS_CERT="$TLS_DIR/leaf.crt" TLS_KEY="$TLS_DIR/leaf.key" $PY .github/scripts/loki-auth-proxy.py "$TLS_PORT" "$LOKI_QUERY" "$LOKI_TENANT" \
+    "Basic $(printf '%s:%s' "$LOKI_USER" "$LOKI_PASS" | base64 -w0)" 2>/tmp/tls-proxy.log &
+  RETRY_PID=$!
+  TLS_PUSH="https://host.docker.internal:$TLS_PORT/loki/api/v1/push"
+  # Without the CA the push must fail on the certificate, or the next run
+  # proves nothing.
+  start_addon "$(tls_opts e2e-tls-noca "$TLS_PUSH" "" debug)"
+  write_probe "$(marker ci-probe-noca)"
+  seen=""
+  for _ in $(seq 1 24); do
+    case "$(docker logs "$NAME" 2>&1)" in *"unknown authority"*) seen=1; break ;; esac
+    sleep 5
+  done
+  [ -n "$seen" ] || fail "no certificate error without loki_ca_pem"
+  # One line, as the options form delivers a pasted PEM.
+  start_addon "$(tls_opts e2e-tls "$TLS_PUSH" "$(tr -d '\n' < "$TLS_DIR/ca.crt")")"
+  probe e2e-tls "$(marker ci-probe-tls)"
+  grep -q 'forwarded 0' /tmp/tls-proxy.log || { cat /tmp/tls-proxy.log; fail "the line arrived, but not over TLS"; }
+  echo "private CA trusted: line in Loki over https"
+else
+  echo "push skipped (E2E_LOCAL: the local probe pushes past Alloy)"
 fi
 
 say "4. Zero AppArmor denials for the profile"

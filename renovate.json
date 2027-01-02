@@ -135,6 +135,18 @@
       "pinDigests": true
     },
     {
+      "description": "Keep the linter on the same seven-day review policy as the action it replaces. The script pins the release image by digest.",
+      "matchDatasources": [
+        "docker"
+      ],
+      "matchPackageNames": [
+        "ghcr.io/frenck/action-app-linter"
+      ],
+      "minimumReleaseAge": "7 days",
+      "pinDigests": true,
+      "automerge": false
+    },
+    {
       "description": "Pin the builder actions to their release tags, not a floating branch",
       "matchManagers": [
         "github-actions"

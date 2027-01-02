@@ -11,7 +11,7 @@ name: Alloy
 # every change to the image, the profile or the options needs a new revision
 # (the gate says which), and on a Renovate base image bump the revision bot
 # (.github/workflows/revision.yaml) writes it.
-version: "1.23.0.6"
+version: "1.23.0.8"
 slug: alloy
 description: >-
   Ship the Home Assistant OS systemd journal to Loki with Grafana Alloy.
@@ -65,7 +65,10 @@ options:
   loki_password: ""
   loki_bearer_token: ""
   loki_tenant_id: ""
+  loki_ca_pem: ""
   host_label: ""
+  container_label: ""
+  stderr_info_containers: ""
   multiline_containers: ""
   metrics_enabled: false
   self_metrics: false
@@ -92,6 +95,10 @@ schema:
   # A static `host` stream label in place of `hostname`, for a Loki whose other
   # sources name the machine that way. Empty = hostname as chosen above.
   host_label: "str?"
+  # Output key only. Keep selecting container_name in stream_labels.
+  container_label: "str?"
+  # With level_from_message, unmarked stderr falls back to info only here.
+  stderr_info_containers: "str?"
   # A regex of container names (e.g. homeassistant|hassio_supervisor) whose
   # Python tracebacks are joined into one entry. Empty = off.
   multiline_containers: "str?"
@@ -101,6 +108,8 @@ schema:
   loki_password: "password?"
   loki_bearer_token: "password?"
   loki_tenant_id: "str?"
+  # PEM of the CA that signed loki_url's certificate, for a private CA.
+  loki_ca_pem: "str?"
   # How often a failed push is retried before its batch is dropped; 0 = until
   # it succeeds (the journal is the buffer, up to its size limit).
   loki_max_retries: "int(0,)"

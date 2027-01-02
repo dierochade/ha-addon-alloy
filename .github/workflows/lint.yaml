@@ -1,6 +1,5 @@
-# Home Assistant's own add-on linter: config.yaml schema, apparmor.txt
-# presence, Dockerfile conventions. Runs on every change and nightly, so a
-# Supervisor-side schema change surfaces here before it surfaces on a host.
+# Check each app's manifest and translations on every change and nightly.
+# The Builder workflow separately tests the images under enforced AppArmor.
 name: Lint
 
 on:
@@ -46,9 +45,9 @@ jobs:
           persist-credentials: false
 
       - name: Run Home Assistant App Lint
-        uses: frenck/action-addon-linter@479f4f053b96ed00a83ce2c7d8f858e22475aa98 # v2.21
-        with:
-          path: "./${{ matrix.path }}"
+        env:
+          APP: ${{ matrix.path }}
+        run: bash .github/scripts/lint-app.sh "$APP"
 
   # The generator and the s6 scripts run on every host; the e2e harness gates
   # every release. The s6 scripts start with `#!/usr/bin/with-contenv bash`,

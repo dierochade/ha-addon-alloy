@@ -17,6 +17,12 @@ Not collected, on purpose:
 
 ## Configuration
 
+These two log settings require a host release based on 1.23.0.8 or later.
+Leave container_label and stderr_info_containers empty to keep the
+existing log labels and severity. A custom container key affects new logs,
+so update dashboards and alerts first. The stderr fallback requires
+`level_from_message` and may hide unmarked errors in matching containers.
+
 All of the base add-on's options, with the same defaults ([its documentation](https://github.com/dierochade/ha-addon-alloy/blob/main/alloy/DOCS.md)), plus:
 
 | Option | Default | What it does |
@@ -26,6 +32,20 @@ All of the base add-on's options, with the same defaults ([its documentation](ht
 | `host_metrics_interval` | `30s` | Scrape interval, a whole number above zero with `s`, `m` or `h` (for example `15s` or `1m`); the timeout is derived (half, at most 10s) |
 
 Set `metrics_instance` to your Home Assistant's hostname - the add-on cannot see it, and without it the `instance` label is the container's id.
+
+## Loki with a private certificate authority
+
+For an HTTPS Loki server behind your own CA, paste the public CA certificate
+into `loki_ca_pem`. Include the BEGIN and END lines. The form also accepts a
+certificate pasted on one line. Never paste a private key.
+
+An empty field keeps the system trust store. When set, only the supplied
+certificates are trusted for the Loki push. During a CA rotation, paste both
+certificates, switch the server, then remove the old one. This setting does
+not affect Prometheus remote write, metrics scraping or `raw_config`.
+
+Use a host release based on 1.23.0.7 or later. Earlier images ignore this
+field even if the repository already shows it.
 
 ## Expert: raw configuration mode
 

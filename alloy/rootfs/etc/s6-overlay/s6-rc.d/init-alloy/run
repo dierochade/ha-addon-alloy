@@ -176,19 +176,38 @@ EOF
     exit 0
 fi
 
-if [ -n "${MULTILINE_CONTAINERS}" ]; then
+# Validate in jq before bash can strip a trailing newline or a NUL. Keep the
+# journal field name inside the pipeline. Only the label sent to Loki changes.
+if ! CONTAINER_LABEL=$(jq -er '
+    .container_label |
+    if . == null or . == "" then "container_name"
+    else select(type == "string") |
+         select(test("^[A-Za-z_][A-Za-z0-9_]*\\z") and (startswith("__") | not))
+    end' "${OPTIONS_FILE}"); then
+    echo "!! container_label needs letters, digits or underscores and cannot start with a digit or __."
+    exit 1
+fi
+case "$CONTAINER_LABEL" in
+    job|host|hostname|unit|level|syslog_identifier|transport|priority|service_name|detected_level)
+        echo "!! container_label conflicts with an existing journal or Loki label."
+        exit 1 ;;
+esac
+
+validate_container_regex() {
+    local key="$1" pattern="$2" ml_re ml_flag_re ml_err
+    if [[ -z "$pattern" ]]; then return; fi
     # shellcheck disable=SC2016 # a literal regex: $ is an anchor, not an expansion
     ml_re='^[][A-Za-z0-9_.|*+?^$()-]+$'
-    if ! [[ "${MULTILINE_CONTAINERS}" =~ ${ml_re} ]]; then
-        echo "!! multiline_containers may only hold a regex of container names (letters, digits, _ . - and | * + ? ^ \$ ( ) [ ]), not '${MULTILINE_CONTAINERS}'"
+    if ! [[ "$pattern" =~ ${ml_re} ]]; then
+        echo "!! $key may only hold a regex of container names (letters, digits, _ . - and | * + ? ^ \$ ( ) [ ]), not '$pattern'"
         exit 1
     fi
     # No "(?": inline flags and special groups are where Oniguruma (jq, below)
     # and Go's RE2 (Alloy) part ways - jq reads "(?x)a" happily, RE2 has no x
     # flag - and a name pattern needs none of them. Plain groups, (a|b), stay.
     ml_flag_re='\(\?'
-    if [[ "${MULTILINE_CONTAINERS}" =~ ${ml_flag_re} ]]; then
-        echo "!! multiline_containers must not contain '(?' (an inline flag or special group such as (?i)): Grafana Alloy's regex engine reads those differently from the check here. Plain groups like (a|b) are fine: '${MULTILINE_CONTAINERS}'"
+    if [[ "$pattern" =~ ${ml_flag_re} ]]; then
+        echo "!! $key must not contain '(?' (an inline flag or special group such as (?i)): Grafana Alloy's regex engine reads those differently from the check here. Plain groups like (a|b) are fine: '$pattern'"
         exit 1
     fi
     # The allowlist keeps the quoting safe; it does not make a valid regex.
@@ -197,14 +216,27 @@ if [ -n "${MULTILINE_CONTAINERS}" ]; then
     # validate` passed. Stacked quantifiers are refused by name: Oniguruma
     # reads "a++" as possessive and "a**" as a nested repeat, and Go's RE2,
     # which Alloy compiles the selector with, rejects both.
-    if ! ml_err=$(jq -n --arg re "${MULTILINE_CONTAINERS}" '"" | test($re)' 2>&1 >/dev/null); then
-        echo "!! multiline_containers is not a valid regex: '${MULTILINE_CONTAINERS}' (${ml_err##*: })"
+    if ! ml_err=$(jq -n --arg re "$pattern" '"" | test($re)' 2>&1 >/dev/null); then
+        echo "!! $key is not a valid regex: '$pattern' (${ml_err##*: })"
         exit 1
     fi
-    if [[ "${MULTILINE_CONTAINERS}" =~ [*+?][*+] ]]; then
-        echo "!! multiline_containers has a stacked quantifier (such as ** or ++), which Grafana Alloy's regex engine refuses: '${MULTILINE_CONTAINERS}'"
+    if [[ "$pattern" =~ [*+?][*+] ]]; then
+        echo "!! $key has a stacked quantifier (such as ** or ++), which Grafana Alloy's regex engine refuses: '$pattern'"
         exit 1
     fi
+}
+if ! STDERR_INFO_CONTAINERS=$(jq -er '
+    .stderr_info_containers |
+    if . == null then ""
+    else select(type == "string") | select(test("[[:cntrl:]]") | not)
+    end' "$OPTIONS_FILE"); then
+    echo "!! stderr_info_containers must be a single line of text."
+    exit 1
+fi
+validate_container_regex multiline_containers "$MULTILINE_CONTAINERS"
+validate_container_regex stderr_info_containers "$STDERR_INFO_CONTAINERS"
+if [[ -n "$STDERR_INFO_CONTAINERS" && "$LEVEL_FROM_MESSAGE" != true ]]; then
+    echo "!! stderr_info_containers is ignored unless level_from_message is on."
 fi
 
 # ── Where the journal goes ──────────────────────────────────────────────────
@@ -295,6 +327,49 @@ else
     loki_retries_desc="${LOKI_MAX_RETRIES} times, then the batch is dropped"
 fi
 
+# loki_ca_pem: the CA that signed the certificate of loki_url, for a Loki
+# behind a private CA. It is public data, so it goes into the config itself.
+# The options form is a one-line field and drops the line breaks of a pasted
+# PEM, so each certificate is rebuilt from its BEGIN/END markers. `alloy
+# validate` accepts any text here and Alloy then fails at start, so openssl
+# reads every certificate first. Nothing of the value is ever printed: someone
+# may paste a private key by mistake. openssl is looser than Alloy: a
+# certificate Go cannot use (a brainpool key, say) passes here and fails at
+# start.
+loki_tls=""
+loki_ca_count=0
+refuse_ca() {
+    echo "!! loki_ca_pem is not a PEM certificate: paste the CA certificate from its -----BEGIN CERTIFICATE----- to its -----END CERTIFICATE----- line, and no key or other text. The value is not shown here."
+    exit 1
+}
+# One certificate per line: its base64 body with all whitespace removed. An
+# error if anything but whole certificate blocks and whitespace is present.
+if ! loki_ca_bodies=$(jq -r '
+    "-----BEGIN CERTIFICATE-----([^-]*)-----END CERTIFICATE-----" as $block
+    | (.loki_ca_pem // "") as $pem
+    | [ $pem | scan($block) | .[0] | gsub("\\s"; "") ] as $bodies
+    | if ($pem | gsub($block; "") | test("\\S"))
+         or ($bodies | any(test("^[A-Za-z0-9+/]+={0,2}$") | not))
+      then error("no certificate") else $bodies[] end' "${OPTIONS_FILE}" 2>/dev/null); then
+    refuse_ca
+fi
+if [ -n "${loki_ca_bodies}" ]; then
+    loki_ca=""
+    while IFS= read -r body; do
+        cert=$(printf -- '-----BEGIN CERTIFICATE-----\n%s\n-----END CERTIFICATE-----' "$(fold -w 64 <<< "${body}")")
+        # Parse stdin only. OpenSSL also opens the system bundle by default,
+        # which the generator's AppArmor profile does not grant. Scope this
+        # setting to the parser so Alloy's TLS verification is unaffected.
+        SSL_CERT_FILE=/dev/null openssl x509 -noout >/dev/null 2>&1 <<< "${cert}" || refuse_ca
+        # \n as two characters: the escape inside an Alloy string.
+        loki_ca+="${cert//$'\n'/\\n}\\n"
+        loki_ca_count=$((loki_ca_count + 1))
+    done <<< "${loki_ca_bodies}"
+    loki_tls="    tls_config {
+      ca_pem = \"${loki_ca}\"
+    }"
+fi
+
 # Every option that lands inside an Alloy string, escaped once, here.
 LOKI_URL_S=$(alloy_str loki_url "${LOKI_URL}")
 JOB_S=$(alloy_str job "${JOB}")
@@ -304,6 +379,12 @@ echo "-----------------------------------------------------------"
 echo " Grafana Alloy for Home Assistant (${VARIANT})"
 echo " Loki URL: $(redact "${LOKI_URL}")   auth: ${loki_auth_kind}$([ -n "${LOKI_TENANT_ID}" ] && echo "   tenant: ${LOKI_TENANT_ID}")"
 cleartext_creds "${LOKI_URL}" "${loki_auth_kind}"
+if [ "${loki_ca_count}" -gt 0 ]; then
+    case "${LOKI_URL}" in
+        [Hh][Tt][Tt][Pp]://*) echo " WARNING: loki_ca_pem is set but loki_url is http:// - there is no certificate to check." ;;
+        *) echo " Loki certificate checked against loki_ca_pem only (${loki_ca_count} certificate(s)), not the public CAs" ;;
+    esac
+fi
 echo " Loki push retried: ${loki_retries_desc}"
 echo " Journal path: ${JOURNAL_PATH}"
 echo " Log level: ${LOG_LEVEL}"
@@ -452,6 +533,20 @@ fi
 # tell container streams apart. Found by the gate: with the order reversed the
 # level was never corrected on the metadata path.
 if [ "${LEVEL_FROM_MESSAGE}" = "true" ]; then
+    # Set only a fallback. Parsed levels, even late logfmt, still win.
+    # Host entries have no container_name and must never match, even for .*.
+    if [ -n "$STDERR_INFO_CONTAINERS" ]; then
+cat >> "$CONFIG_FILE" <<EOF
+
+  stage.match {
+    selector = "{level=\\"error\\", container_name=~\\".+\\", container_name=~\\"$STDERR_INFO_CONTAINERS\\"}"
+    stage.template {
+      source   = "fallback_level"
+      template = "info"
+    }
+  }
+EOF
+    fi
     # The line is the journal MESSAGE on both paths (stage.output runs right
     # after stage.json), so a level token in any other field (a command line,
     # a tag) is never seen. Quoted heredoc: no shell expansion, the regexes
@@ -461,7 +556,7 @@ cat >> "${CONFIG_FILE}" <<'EOF'
   // Docker's journald driver logs a container's stderr at priority err, so a
   // WARN or INFO line written to stderr arrives as level="error". Scoped to
   // container streams at that priority; the level is re-derived from the
-  // message and falls back to "error".
+  // message and falls back to "error" unless selected for an "info" fallback.
   //
   // Only the head of the line counts - its first 80 characters, where loggers
   // put the level - and there the LEFTMOST level wins, whatever its form:
@@ -495,7 +590,7 @@ cat >> "${CONFIG_FILE}" <<'EOF'
     // is set; coalesce skips the empty ones and the missing late_level.
     stage.template {
       source   = "derived_level"
-      template = "{{ $l := ToLower (coalesce .first_level .logfmt_level .bare_level .bracket_level .late_level \"error\") }}{{ if eq $l \"warn\" }}warning{{ else if eq $l \"critical\" }}crit{{ else }}{{ $l }}{{ end }}"
+      template = "{{ $l := ToLower (coalesce .first_level .logfmt_level .bare_level .bracket_level .late_level .fallback_level \"error\") }}{{ if eq $l \"warn\" }}warning{{ else if eq $l \"critical\" }}crit{{ else }}{{ $l }}{{ end }}"
     }
     stage.labels {
       values = {
@@ -506,17 +601,22 @@ cat >> "${CONFIG_FILE}" <<'EOF'
 EOF
 fi
 
-# Temporary labels level_from_message and multiline_containers needed, dropped
-# before structured_metadata (which would move container_name otherwise).
+# Keep container_name until all selectors have run. The extracted map starts
+# with the stream labels and, for JSON, receives CONTAINER_NAME from the entry.
 drop=""
-if [ "${NEED_CONTAINER}" = "true" ]; then
-    has_label container_name || drop="${drop}\"container_name\", "
+if has_label container_name; then
+    if [ "$CONTAINER_LABEL" != container_name ]; then
+        printf '\n  stage.labels {\n    values = { "%s" = "container_name" }\n  }\n' "$CONTAINER_LABEL" >> "$CONFIG_FILE"
+        drop='"container_name", '
+    fi
+elif [ "${NEED_CONTAINER}" = "true" ]; then
+    drop='"container_name", '
 fi
 if [ "${LEVEL_FROM_MESSAGE}" = "true" ]; then
     has_label level          || drop="${drop}\"level\", "
 fi
 if [ -n "${drop}" ]; then
-    printf '\n  // Temporary labels, not chosen in stream_labels.\n  stage.label_drop {\n    values = [%s]\n  }\n' "${drop%, }" >> "${CONFIG_FILE}"
+    printf '\n  // Temporary or renamed labels.\n  stage.label_drop {\n    values = [%s]\n  }\n' "${drop%, }" >> "${CONFIG_FILE}"
 fi
 
 if [ "${STRUCTURED_METADATA}" = "true" ]; then
@@ -526,7 +626,12 @@ if [ "${STRUCTURED_METADATA}" = "true" ]; then
     # silently delete the label. (First seen as "syslog_identifier vanished".)
     sm=""
     for f in syslog_identifier container_name transport priority; do
-        has_label "$f" || sm="${sm}      ${f} = \"\",\n"
+        if has_label "$f"; then continue; fi
+        if [ "$f" = container_name ] && [ "$CONTAINER_LABEL" != container_name ]; then
+            sm="${sm}      \"${CONTAINER_LABEL}\" = \"container_name\",\n"
+        else
+            sm="${sm}      ${f} = \"\",\n"
+        fi
     done
     if [ -n "${sm}" ]; then
         printf '\n  // Detail that is useful per line but poison as a stream label.\n  stage.structured_metadata {\n    values = {\n%b    }\n  }\n' "${sm}" >> "${CONFIG_FILE}"
@@ -546,6 +651,7 @@ loki.write "loki" {
     url                 = "${LOKI_URL_S}"
     max_backoff_retries = ${loki_max_attempts}
 ${loki_auth}
+${loki_tls}
   }
 }
 EOF

@@ -8,9 +8,12 @@ stray newline fails here as it would at Grafana Cloud. The real Loki runs
 without auth and ignores the tenant, so this is where both are proven.
 
 Usage: loki-auth-proxy.py <port> <upstream base url> <tenant> <authorization>...
+With TLS_CERT and TLS_KEY set it serves https.
 Logs every request's verdict to stderr: "forwarded <n>" names which allowed
 value matched, so the e2e can tell basic auth from a bearer token.
 """
+import os
+import ssl
 import sys
 import urllib.error
 import urllib.request
@@ -52,4 +55,9 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
 
-HTTPServer(("0.0.0.0", PORT), Handler).serve_forever()
+server = HTTPServer(("0.0.0.0", PORT), Handler)
+if os.environ.get("TLS_CERT"):
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(os.environ["TLS_CERT"], os.environ["TLS_KEY"])
+    server.socket = context.wrap_socket(server.socket, server_side=True)
+server.serve_forever()
